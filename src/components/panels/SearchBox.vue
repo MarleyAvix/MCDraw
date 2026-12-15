@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useVueFlow } from '@vue-flow/core'
-import { Search, Square, Circle, Table2, TextCursorInput, FileText, Lightbulb, Route, Braces, ArrowRightLeft, User, StickyNote, SquareDashed, CircleDot, ArrowRight, Boxes, X } from 'lucide-vue-next'
+import { Search, Square, Circle, Table2, TextCursorInput, FileText, Lightbulb, Route, Braces, ArrowRightLeft, User, StickyNote, SquareDashed, CircleDot, ArrowRight, Boxes, Server, FolderKanban, X } from 'lucide-vue-next'
 import { useActiveDocument } from '../../core/useActiveDocument'
 import type { SearchHit as Hit } from '../../core/documentType'
 
@@ -22,17 +22,26 @@ const results = computed<Hit[]>(() => {
   if (!q) return []
   const rank = (h: Hit) => {
     const l = norm(h.label)
-    return (l === q ? 0 : l.startsWith(q) ? 1 : 2) + (h.kind === 'attribute' ? 3 : 0)
+    const base = l === q
+      ? 0
+      : l.startsWith(q)
+        ? 1
+        : l.includes(q)
+          ? 2
+          : norm(h.context).includes(q)
+            ? 3
+            : 4
+    return base + (h.kind === 'attribute' ? 3 : 0)
   }
   return index.value
-    .filter((h) => norm(h.label).includes(q))
+    .filter((h) => norm(h.label).includes(q) || norm(h.context).includes(q) || (h.keywords ? norm(h.keywords).includes(q) : false))
     .sort((a, b) => rank(a) - rank(b))
     .slice(0, 8)
 })
 
 watch(results, () => (active.value = 0))
 
-const icons = { entity: Square, relation: Circle, table: Table2, attribute: TextCursorInput, page: FileText, idea: Lightbulb, route: Route, resource: Braces, message: ArrowRightLeft, participant: User, note: StickyNote, block: SquareDashed, state: CircleDot, transition: ArrowRight, class: Boxes }
+const icons = { entity: Square, relation: Circle, table: Table2, attribute: TextCursorInput, page: FileText, idea: Lightbulb, route: Route, resource: Braces, message: ArrowRightLeft, participant: User, note: StickyNote, block: SquareDashed, state: CircleDot, transition: ArrowRight, class: Boxes, machine: Server, zone: FolderKanban }
 
 /** Sélectionne l'élément, recadre le canvas dessus et le fait clignoter. */
 function pick(hit: Hit) {

@@ -1191,4 +1191,56 @@ test.describe('parcours principaux', () => {
       await expect(ring).toBeHidden()
     })
   })
+
+  test.describe('Architecture', () => {
+    const open = async (page: Page) => {
+      await page.goto('/')
+      await page.getByRole('tab', { name: 'Architecture', exact: true }).click()
+    }
+    const text = (page: Page) => page.getByLabel('Description textuelle du schéma d’architecture')
+
+    test('affiche le modèle de départ avec ses zones, machines et flux', async ({ page }) => {
+      await open(page)
+      await expect(page.locator('.arch-zone', { hasText: 'DMZ' })).toBeVisible()
+      await expect(page.locator('.arch-node', { hasText: 'ReverseProxy' })).toBeVisible()
+      await expect(page.locator('.arch-node', { hasText: '10.0.1.10' })).toBeVisible()
+      await expect(text(page)).toHaveValue(/zone DMZ \(dmz\)/)
+    })
+
+    test('la saisie texte met le schéma à jour en direct', async ({ page }) => {
+      await open(page)
+      await text(page).fill('zone Serveur (server) {\n  node Auth [server:lock] 10.0.5.5 :8443 (Keycloak)\n}\nzone Client (client) {\n  node Web [pc:internet]\n}\nWeb -> Auth : HTTPS:8443 "Login"')
+      await expect(page.locator('.arch-node', { hasText: 'Auth' })).toBeVisible()
+      await expect(page.locator('.arch-node', { hasText: '10.0.5.5' })).toBeVisible()
+      await expect(page.locator('.arch-node', { hasText: 'Keycloak' })).toBeVisible()
+    })
+
+    test('le bouton Machine ajoute une machine avec logo, badge, IP et ports', async ({ page }) => {
+      await open(page)
+      await page.getByRole('button', { name: 'Machine', exact: true }).click()
+      const dialog = page.getByRole('dialog')
+      await dialog.getByLabel('Nom de la machine').fill('CacheRedis')
+      await dialog.getByLabel('Adresse IP / CIDR').fill('10.0.2.99')
+      await dialog.getByLabel('Ports exposés').fill('6379')
+      await dialog.getByRole('button', { name: 'Cache' }).click()
+      await dialog.getByRole('button', { name: 'Enregistrer' }).click()
+      await expect(page.locator('.arch-node', { hasText: 'CacheRedis' })).toBeVisible()
+      await expect(text(page)).toHaveValue(/node CacheRedis .*10\.0\.2\.99 :6379/)
+    })
+
+    test('les exports Mermaid, Docker Compose et Matrice flux se téléchargent', async ({ page }) => {
+      await open(page)
+      const grab = async (name: string, file: string) => {
+        const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name, exact: true }).click()])
+        expect(download.suggestedFilename()).toBe(file)
+        return readFile((await download.path())!, 'utf-8')
+      }
+      const mmd = await grab('Mermaid', 'architecture.mmd')
+      expect(mmd).toContain('flowchart LR')
+      const compose = await grab('Docker Compose', 'docker-compose.yml')
+      expect(compose).toContain('services:')
+      const matrix = await grab('Matrice flux', 'matrice-flux.md')
+      expect(matrix).toContain('| Source | Zone source |')
+    })
+  })
 })

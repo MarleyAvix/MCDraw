@@ -14,7 +14,7 @@ beforeEach(() => {
 
 describe('registre des types de document', () => {
   it('enregistre le MCD en premier (type ouvert par défaut) puis le sitemap, la carte mentale, l’API REST et le diagramme de séquence', () => {
-    expect(documentTypes().map((t) => t.id)).toEqual(['mcd', 'sitemap', 'mindmap', 'api', 'sequence', 'state', 'classes'])
+    expect(documentTypes().map((t) => t.id)).toEqual(['mcd', 'sitemap', 'mindmap', 'api', 'sequence', 'state', 'classes', 'architecture'])
     expect(getDocumentType('inconnu')).toBeUndefined()
   })
 
@@ -47,6 +47,7 @@ describe('registre des types de document', () => {
     ['sequence', 'diagram', { participants: [], items: [] }],
     ['state', 'diagram', { states: [], transitions: [] }],
     ['classes', 'diagram', { classes: [], relations: [] }],
+    ['architecture', 'diagram', { zones: [], nodes: [], links: [] }],
   ])('%s : l’API de document est complète', async (id, viewId, empty) => {
     const doc = getDocumentType(id)!.useDocument()
     expect(doc.view.value).toBe(viewId)
@@ -73,6 +74,7 @@ describe('détection du type d’un fichier importé', () => {
   const seq = { participants: [], items: [] }
   const etats = { states: [], transitions: [] }
   const classes = { classes: [], relations: [] }
+  const arch = { zones: [], nodes: [], links: [] }
 
   it('chaque type reconnaît ses données et pas celles des autres', () => {
     expect(getDocumentType('mcd')!.accepts(mcd)).toBe(true)
@@ -92,8 +94,11 @@ describe('détection du type d’un fichier importé', () => {
     for (const other of [mcd, plan, carte, rest, seq, classes]) expect(getDocumentType('state')!.accepts(other)).toBe(false)
     for (const id of ['mcd', 'sitemap', 'mindmap', 'api', 'sequence', 'classes']) expect(getDocumentType(id)!.accepts(etats)).toBe(false)
     expect(getDocumentType('classes')!.accepts(classes)).toBe(true)
-    for (const other of [mcd, plan, carte, rest, seq, etats]) expect(getDocumentType('classes')!.accepts(other)).toBe(false)
-    for (const id of ['mcd', 'sitemap', 'mindmap', 'api', 'sequence', 'state']) expect(getDocumentType(id)!.accepts(classes)).toBe(false)
+    for (const other of [mcd, plan, carte, rest, seq, etats, arch]) expect(getDocumentType('classes')!.accepts(other)).toBe(false)
+    for (const id of ['mcd', 'sitemap', 'mindmap', 'api', 'sequence', 'state', 'architecture']) expect(getDocumentType(id)!.accepts(classes)).toBe(false)
+    expect(getDocumentType('architecture')!.accepts(arch)).toBe(true)
+    for (const other of [mcd, plan, carte, rest, seq, etats, classes]) expect(getDocumentType('architecture')!.accepts(other)).toBe(false)
+    for (const id of ['mcd', 'sitemap', 'mindmap', 'api', 'sequence', 'state', 'classes']) expect(getDocumentType(id)!.accepts(arch)).toBe(false)
   })
 
   it('refuse ce qui n’a pas la forme d’un objet', () => {
@@ -110,6 +115,7 @@ describe('détection du type d’un fichier importé', () => {
     expect(detectDocumentType(seq, 'mcd')?.id).toBe('sequence')
     expect(detectDocumentType(etats, 'mcd')?.id).toBe('state')
     expect(detectDocumentType(classes, 'mcd')?.id).toBe('classes')
+    expect(detectDocumentType(arch, 'mcd')?.id).toBe('architecture')
     expect(detectDocumentType({ autre: 1 })).toBeUndefined()
   })
 })
