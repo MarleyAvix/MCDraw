@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { Trash2 } from 'lucide-vue-next'
 import BaseModal from '../../components/modals/BaseModal.vue'
+import CardColorField from './CardColorField.vue'
 import { useArchStore } from './archStore'
 import { NODE_BADGE_COMPONENTS, NODE_ICON_COMPONENTS } from './icons'
 import {
@@ -42,6 +43,7 @@ const nodePorts = ref(node?.ports ?? '')
 const nodeOs = ref(node?.os ?? '')
 const nodeServices = ref((node?.services ?? []).join(', '))
 const nodeNotes = ref(node?.notes ?? '')
+const nodeColor = ref(node?.color ?? '')
 
 // Zone
 const zoneName = ref(zone?.name ?? '')
@@ -50,6 +52,7 @@ const zoneParentId = ref(zone?.parentZoneId ?? '')
 const zoneIp = ref(zone?.ip ?? '')
 const zoneOs = ref(zone?.os ?? '')
 const zoneNotes = ref(zone?.notes ?? '')
+const zoneColor = ref(zone?.color ?? '')
 
 const availableParentZones = computed(() => {
   if (!zone) return []
@@ -114,6 +117,7 @@ function save() {
       os: nodeOs.value.trim() || undefined,
       services: services.length ? services : undefined,
       notes: nodeNotes.value.trim() || undefined,
+      color: nodeColor.value || undefined,
     })
   } else if (mode === 'zone' && zone) {
     store.updateZone(zone.id, {
@@ -123,6 +127,7 @@ function save() {
       ip: zoneIp.value.trim() || undefined,
       os: zoneOs.value.trim() || undefined,
       notes: zoneNotes.value.trim() || undefined,
+      color: zoneColor.value || undefined,
     })
   } else if (mode === 'link' && link) {
     store.updateLink(link.id, {
@@ -238,6 +243,8 @@ function remove() {
         <span class="font-medium text-slate-700">Notes</span>
         <input v-model="nodeNotes" type="text" placeholder="Rôle ou précision…" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm" />
       </label>
+
+      <CardColorField v-model="nodeColor" label="Couleur de la carte" fallback="#dbeafe" />
     </form>
 
     <form v-else-if="mode === 'zone'" class="space-y-3.5" @submit.prevent="save">
@@ -284,6 +291,8 @@ function remove() {
         <span class="font-medium text-slate-700">Notes</span>
         <input v-model="zoneNotes" type="text" placeholder="Ex : 64 Go RAM, 2×10 GbE…" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm" />
       </label>
+
+      <CardColorField v-model="zoneColor" label="Couleur de la zone" fallback="#6366f1" />
     </form>
 
     <form v-else-if="mode === 'link'" class="space-y-3.5" @submit.prevent="save">

@@ -107,7 +107,7 @@ input[type='text'], input:not([type]) { cursor: text; }
 }
 
 /* Écritures personnalisées : textes des nœuds, des étiquettes de liens et du diagramme de séquence. */
-:root.themed-text .vue-flow__node, :root.themed-text .vue-flow__node *:not(input):not(select):not(button):not(svg) { color: var(--text); }
+:root.themed-text .vue-flow__node:not(:has(.arch-node-colored)), :root.themed-text .vue-flow__node:not(:has(.arch-node-colored)) *:not(input):not(select):not(button):not(svg) { color: var(--text); }
 :root.themed-text .vue-flow__edge-text { fill: var(--text); }
 :root.themed-text .seq-text { fill: var(--text); }
 /* Fond d'entité / d'association personnalisé : le texte s'adapte pour rester lisible. */
