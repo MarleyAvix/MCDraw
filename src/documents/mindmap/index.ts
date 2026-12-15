@@ -52,7 +52,7 @@ export const mindmapDocument: DocumentType<MindmapSchema> = {
   tagline: 'Jetez vos idées, organisez-les en branches.',
   icon: BrainCircuit,
   fileName: 'carte-mentale',
-  accepts: (raw) => typeof raw === 'object' && raw !== null && Array.isArray((raw as { nodes?: unknown }).nodes),
+  accepts: (raw) => typeof raw === 'object' && raw !== null && Array.isArray((raw as { nodes?: unknown }).nodes) && !Array.isArray((raw as { links?: unknown }).links),
 
   // Une couleur par branche est déjà automatique : seules les écritures se règlent ici.
   appearance: [{ key: 'text', label: 'Écritures', hint: 'Texte des idées' }],

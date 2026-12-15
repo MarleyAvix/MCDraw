@@ -994,4 +994,253 @@ test.describe('parcours principaux', () => {
       await expect(sim).toBeHidden()
     })
   })
+
+  test.describe('Classes', () => {
+    const open = async (page: Page) => {
+      await page.goto('/')
+      await page.getByRole('tab', { name: 'Classes', exact: true }).click()
+    }
+    const text = (page: Page) => page.getByLabel('Description textuelle du diagramme de classes')
+    const diagram = (page: Page) => page.getByRole('img', { name: 'Diagramme de classes' })
+    const box = (page: Page, name: string) => diagram(page).locator(`g[data-id="c:${name}"]`)
+
+    test('affiche le modèle de départ avec son texte', async ({ page }) => {
+      await open(page)
+      await expect(diagram(page)).toBeVisible()
+      await expect(diagram(page)).toContainText('Formes géométriques')
+      await expect(diagram(page)).toContainText('«interface»')
+      await expect(box(page, 'Cercle')).toContainText('-rayon: double')
+      await expect(text(page)).toHaveValue(/class Forme \{/)
+    })
+
+    test('la saisie texte dessine le diagramme en direct et garde la dernière version valide en cas d’erreur', async ({ page }) => {
+      await open(page)
+      await text(page).fill('class Animal {\n  +nom: String\n}\nAnimal <|-- Chien')
+      await expect(box(page, 'Chien')).toBeVisible()
+      await expect(box(page, 'Cercle')).toHaveCount(0)
+      await text(page).fill('class Animal {\n  +nom: String\n}\nAnimal <|-- Chien\nn’importe quoi\nChat --|> Animal')
+      await expect(page.getByText('Ligne non reconnue')).toBeVisible()
+      await expect(box(page, 'Chat')).toHaveCount(0)
+      await text(page).fill('class Animal {\n  +nom: String\n}\nAnimal <|-- Chien\nChat --|> Animal')
+      await expect(box(page, 'Chat')).toBeVisible()
+    })
+
+    test('un diagramme Mermaid collé tel quel est compris', async ({ page }) => {
+      await open(page)
+      await text(page).fill(
+        ['classDiagram', '    class Compte {', '        <<abstract>>', '        -solde: double', '        +crediter(m: double) void', '    }', '    Compte <|-- Epargne', '    Client "1" --> "0..*" Compte : possède'].join('\n'),
+      )
+      await expect(box(page, 'Epargne')).toBeVisible()
+      await expect(box(page, 'Compte')).toContainText('«abstract»')
+      await expect(diagram(page)).toContainText('possède')
+      await expect(diagram(page)).toContainText('0..*')
+      await expect(page.getByText('Ligne non reconnue')).toHaveCount(0)
+    })
+
+    test('le bouton Classe ajoute une classe, ouvre la fenêtre, et le texte suit', async ({ page }) => {
+      await open(page)
+      await page.getByRole('button', { name: 'Classe', exact: true }).click()
+      const dialog = page.getByRole('dialog')
+      await expect(dialog).toBeVisible()
+      await dialog.getByLabel('Nom de la classe').fill('Panier')
+      await dialog.getByLabel('Attributs').fill('-total: double')
+      await dialog.getByLabel('Méthodes').fill('+vider() void')
+      await dialog.getByRole('button', { name: 'Enregistrer' }).click()
+      await expect(box(page, 'Panier')).toContainText('+vider() void')
+      await expect(text(page)).toHaveValue(/class Panier \{\n {2}-total: double\n {2}\+vider\(\) void\n\}/)
+      await page.keyboard.press('Control+z')
+      await expect(box(page, 'Panier')).toHaveCount(0)
+    })
+
+    test('le bouton Relation relie deux classes sélectionnées par un héritage', async ({ page }) => {
+      await open(page)
+      await text(page).fill('class A\nclass B')
+      await expect(box(page, 'B')).toBeVisible()
+      await box(page, 'A').click()
+      await box(page, 'B').click({ modifiers: ['Shift'] })
+      await page.getByRole('button', { name: 'Relation', exact: true }).click()
+      const dialog = page.getByRole('dialog')
+      await expect(dialog.getByLabel('Nature de la relation')).toHaveValue('inheritance')
+      await dialog.getByLabel('Libellé de la relation').fill('est un')
+      await dialog.getByRole('button', { name: 'Enregistrer' }).click()
+      await expect(text(page)).toHaveValue(/B <\|-- A : est un/)
+      await expect(diagram(page).locator('g[data-id="r:A>B:inheritance"]')).toBeVisible()
+    })
+
+    test('renommer une classe met à jour ses relations, et supprimer demande confirmation', async ({ page }) => {
+      await open(page)
+      await box(page, 'Forme').dblclick()
+      const dialog = page.getByRole('dialog')
+      await dialog.getByLabel('Nom de la classe').fill('Figure')
+      await dialog.getByRole('button', { name: 'Enregistrer' }).click()
+      await expect(text(page)).toHaveValue(/Figure <\|-- Cercle/)
+      await expect(text(page)).not.toHaveValue(/class Forme\b|Forme <\|--|<\|\.\. Forme\b|"0\.\.\*" Forme\b/)
+
+      let asked = ''
+      page.on('dialog', (d) => {
+        asked = d.message()
+        void d.accept()
+      })
+      await box(page, 'Figure').click()
+      await page.keyboard.press('Delete')
+      expect(asked).toContain('relation')
+      await expect(box(page, 'Figure')).toHaveCount(0)
+      await expect(box(page, 'Cercle')).toBeVisible()
+    })
+
+    test('un nom de classe déjà pris ou invalide est refusé', async ({ page }) => {
+      await open(page)
+      await box(page, 'Cercle').dblclick()
+      const dialog = page.getByRole('dialog')
+      await dialog.getByLabel('Nom de la classe').fill('Forme')
+      await expect(dialog.getByRole('alert')).toContainText('déjà')
+      await expect(dialog.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+      await dialog.getByLabel('Nom de la classe').fill('Mon cercle')
+      await expect(dialog.getByRole('alert')).toContainText('sans espace')
+      await expect(dialog.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+    })
+
+    test('les couleurs des classes et des écritures se personnalisent', async ({ page }) => {
+      await open(page)
+      const palette = page.getByRole('button', { name: 'Couleurs du diagramme' })
+      const dialog = page.getByRole('dialog')
+      await palette.click()
+      expect(await dialog.locator('label span.font-medium').allTextContents()).toEqual(['Classes', 'Relations', 'Écritures'])
+      await dialog.locator('input[type="color"]').first().fill('#ff0000')
+      await dialog.getByRole('button', { name: 'Fermer' }).last().click()
+      await expect(box(page, 'Forme').locator('path[stroke="none"]')).toHaveCSS('fill', 'rgb(255, 0, 0)')
+    })
+
+    test('les exports Mermaid et PlantUML se téléchargent', async ({ page }) => {
+      await open(page)
+      const grab = async (name: string, file: string) => {
+        const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name, exact: true }).click()])
+        expect(download.suggestedFilename()).toBe(file)
+        return readFile((await download.path())!, 'utf-8')
+      }
+      const mermaid = await grab('Mermaid', 'classes.mmd')
+      expect(mermaid).toContain('classDiagram')
+      expect(mermaid).toContain('Forme <|-- Cercle')
+      expect(mermaid).toContain('Dessin "1" o-- "0..*" Forme : contient')
+      const puml = await grab('PlantUML', 'classes.puml')
+      expect(puml).toContain('@startuml')
+      expect(puml).toContain('abstract class Forme {')
+      expect(puml).toContain('Forme <|-- Cercle')
+    })
+
+    test('« Depuis l’API » génère les classes des ressources choisies, et Ctrl+Z restitue le précédent', async ({ page }) => {
+      page.on('dialog', (d) => void d.accept())
+      await open(page)
+      const before = await text(page).inputValue()
+      await page.getByRole('button', { name: 'Depuis l’API' }).click()
+      const dialog = page.getByRole('dialog')
+      await expect(dialog.getByLabel('Ressource Product', { exact: true })).toBeChecked()
+      for (const name of ['Product', 'ProductInput', 'OrderInput']) await dialog.getByLabel(`Ressource ${name}`, { exact: true }).uncheck()
+      await expect(dialog).toContainText('3 classe(s), 2 relation(s)') // Order, OrderStatus, OrderLine ; l’association et la dépendance
+      await dialog.getByRole('button', { name: 'Générer' }).click()
+      await expect(box(page, 'Order')).toContainText('+total: number')
+      await expect(box(page, 'OrderStatus')).toContainText('«enumeration»')
+      await expect(box(page, 'OrderLine')).toBeVisible()
+      await expect(box(page, 'Product')).toHaveCount(0)
+      await expect(text(page)).toHaveValue(/OrderLine "0\.\.\*" <-- Order : lines/)
+      await page.getByRole('button', { name: 'Annuler (Ctrl+Z)' }).click()
+      await expect(text(page)).toHaveValue(before)
+    })
+
+    test('les classes se déplacent à la glisse, sans ouvrir la fenêtre, et « Organiser » les replace', async ({ page }) => {
+      await open(page)
+      const pos = async (n: string) => (await box(page, n).locator('rect.stroke-slate-600').boundingBox())!
+      const before = await pos('Cercle')
+      const other = await pos('Rectangle')
+      const organise = page.getByRole('button', { name: 'Organiser', exact: true })
+      await expect(organise).toBeDisabled()
+
+      const from = { x: before.x + before.width / 2, y: before.y + before.height / 2 }
+      await page.mouse.move(from.x, from.y)
+      await page.mouse.down()
+      await page.mouse.move(from.x + 60, from.y + 20, { steps: 6 })
+      await page.mouse.move(from.x + 120, from.y + 40, { steps: 6 })
+      await page.mouse.up()
+
+      const after = await pos('Cercle')
+      expect(after.x - before.x).toBeGreaterThan(80)
+      expect(after.y - before.y).toBeGreaterThan(20)
+      expect(await pos('Rectangle')).toEqual(other) // les autres classes ne bougent pas
+      await expect(page.getByRole('dialog')).toHaveCount(0)
+      await expect(box(page, 'Cercle').locator('.seq-sel-rect')).toBeVisible() // la classe glissée est sélectionnée
+      await expect(text(page)).toHaveValue(/class Cercle \{/) // le texte ne porte pas les positions
+
+      // Éditer le texte garde la position posée à la main.
+      await text(page).fill((await text(page).inputValue()) + '\nclass Neuve')
+      await expect(box(page, 'Neuve')).toBeVisible()
+      expect((await pos('Cercle')).x).toBeCloseTo(after.x, 0)
+
+      await expect(organise).toBeEnabled()
+      expect((await pos('Cercle')).y).not.toBeCloseTo((await pos('Rectangle')).y, 0)
+      await organise.click()
+      await expect(organise).toBeDisabled()
+      expect((await pos('Cercle')).y).toBeCloseTo((await pos('Rectangle')).y, 0) // de nouveau sur la même rangée
+    })
+
+    test('la sélection n’apparaît pas dans l’image exportée', async ({ page }) => {
+      await open(page)
+      await box(page, 'Forme').click()
+      const ring = diagram(page).locator('.seq-sel-rect').first()
+      await expect(ring).toBeVisible()
+      await page.locator('.vue-flow').first().evaluate((el) => el.classList.add('exporting')) // état pendant la capture
+      await expect(ring).toBeHidden()
+    })
+  })
+
+  test.describe('Architecture', () => {
+    const open = async (page: Page) => {
+      await page.goto('/')
+      await page.getByRole('tab', { name: 'Architecture', exact: true }).click()
+    }
+    const text = (page: Page) => page.getByLabel('Description textuelle du schéma d’architecture')
+
+    test('affiche le modèle de départ avec ses zones, machines et flux', async ({ page }) => {
+      await open(page)
+      await expect(page.locator('.arch-zone', { hasText: 'DMZ' })).toBeVisible()
+      await expect(page.locator('.arch-node', { hasText: 'ReverseProxy' })).toBeVisible()
+      await expect(page.locator('.arch-node', { hasText: '10.0.1.10' })).toBeVisible()
+      await expect(text(page)).toHaveValue(/zone DMZ \(dmz\)/)
+    })
+
+    test('la saisie texte met le schéma à jour en direct', async ({ page }) => {
+      await open(page)
+      await text(page).fill('zone Serveur (server) {\n  node Auth [server:lock] 10.0.5.5 :8443 (Keycloak)\n}\nzone Client (client) {\n  node Web [pc:internet]\n}\nWeb -> Auth : HTTPS:8443 "Login"')
+      await expect(page.locator('.arch-node', { hasText: 'Auth' })).toBeVisible()
+      await expect(page.locator('.arch-node', { hasText: '10.0.5.5' })).toBeVisible()
+      await expect(page.locator('.arch-node', { hasText: 'Keycloak' })).toBeVisible()
+    })
+
+    test('le bouton Machine ajoute une machine avec logo, badge, IP et ports', async ({ page }) => {
+      await open(page)
+      await page.getByRole('button', { name: 'Machine', exact: true }).click()
+      const dialog = page.getByRole('dialog')
+      await dialog.getByLabel('Nom de la machine').fill('CacheRedis')
+      await dialog.getByLabel('Adresse IP / CIDR').fill('10.0.2.99')
+      await dialog.getByLabel('Ports exposés').fill('6379')
+      await dialog.getByRole('button', { name: 'Cache' }).click()
+      await dialog.getByRole('button', { name: 'Enregistrer' }).click()
+      await expect(page.locator('.arch-node', { hasText: 'CacheRedis' })).toBeVisible()
+      await expect(text(page)).toHaveValue(/node CacheRedis .*10\.0\.2\.99 :6379/)
+    })
+
+    test('les exports Mermaid, Docker Compose et Matrice flux se téléchargent', async ({ page }) => {
+      await open(page)
+      const grab = async (name: string, file: string) => {
+        const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name, exact: true }).click()])
+        expect(download.suggestedFilename()).toBe(file)
+        return readFile((await download.path())!, 'utf-8')
+      }
+      const mmd = await grab('Mermaid', 'architecture.mmd')
+      expect(mmd).toContain('flowchart LR')
+      const compose = await grab('Docker Compose', 'docker-compose.yml')
+      expect(compose).toContain('services:')
+      const matrix = await grab('Matrice flux', 'matrice-flux.md')
+      expect(matrix).toContain('| Source | Zone source |')
+    })
+  })
 })
