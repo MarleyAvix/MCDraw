@@ -28,7 +28,7 @@ export function lintState(doc: StateDocument): StateIssue[] {
       add(
         'warning',
         'no-initial',
-        owner ? `Le bloc « ${owner.name} » n'a pas d'état initial : ajoutez « [*] --> État ».` : 'Aucun état initial : ajoutez « [*] --> État ».',
+        owner ? `Le bloc « ${owner.name} » n'a pas d'état de départ : cochez « État de départ » sur un état ou ajoutez « [*] --> État ».` : 'Aucun état de départ : cochez « État de départ » sur un état ou ajoutez « [*] --> État ».',
         owner ? `s:${owner.name}` : `s:${c.states[0].name}`,
       )
     }

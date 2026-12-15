@@ -19,6 +19,7 @@ import {
   walkTransitions,
   type Container,
   type Direction,
+  type EdgeStyle,
   type StateDocument,
   type StateKind,
   type StateNode,
@@ -210,7 +211,7 @@ export const useStateStore = defineStore('state', () => {
   }
 
   /** Renomme / modifie un état ; un renommage met à jour les transitions qui le citent. */
-  function setState(oldName: string, next: { name: string; label?: string; kind: StateKind; actions?: string[]; note?: string; composite?: boolean }) {
+  function setState(oldName: string, next: { name: string; label?: string; kind: StateKind; actions?: string[]; note?: string; composite?: boolean; isInitial?: boolean }) {
     const loc = findState(doc.value, oldName)
     if (!loc) return
     const s = loc.state
@@ -237,6 +238,11 @@ export const useStateStore = defineStore('state', () => {
       }
       selection.value = selection.value.map((k) => (k === stateKey(oldName) ? stateKey(next.name) : k))
       if (sim.value.current === oldName) sim.value.current = next.name
+    }
+    if (next.isInitial === true && !loc.container.transitions.some((t) => t.from === PSEUDO && t.to === s.name)) {
+      loc.container.transitions.unshift({ id: uid(), from: PSEUDO, to: s.name })
+    } else if (next.isInitial === false) {
+      loc.container.transitions = loc.container.transitions.filter((t) => !(t.from === PSEUDO && t.to === s.name))
     }
     // Un état sans contenu composite ne garde pas de sélection sur ses enfants disparus.
     selection.value = selection.value.filter((k) => !isStateKey(k) || exists(k.slice(2)))
@@ -385,12 +391,55 @@ export const useStateStore = defineStore('state', () => {
     if (names.length) removeStates(names)
   }
 
-  function setMeta(meta: { title?: string; direction?: Direction }) {
+  function setMeta(meta: { title?: string; direction?: Direction; edgeStyle?: EdgeStyle }) {
     const t = meta.title?.trim()
     if (t) doc.value.title = t
     else delete doc.value.title
     if (meta.direction === 'LR') doc.value.direction = 'LR'
     else delete doc.value.direction
+    if (meta.edgeStyle === 'straight') doc.value.edgeStyle = 'straight'
+    else delete doc.value.edgeStyle
+  }
+
+  function toggleEdgeStyle() {
+    if (doc.value.edgeStyle === 'straight') delete doc.value.edgeStyle
+    else doc.value.edgeStyle = 'straight'
+  }
+
+  function moveNodeOffset(key: string, dx: number, dy: number) {
+    const rx = Math.round(dx)
+    const ry = Math.round(dy)
+    if (isStateKey(key)) {
+      const loc = findState(doc.value, key.slice(2))
+      if (!loc) return
+      if (rx) loc.state.dx = rx
+      else delete loc.state.dx
+      if (ry) loc.state.dy = ry
+      else delete loc.state.dy
+    } else if (key.startsWith('start:') || key.startsWith('end:')) {
+      const next = { ...(doc.value.pseudoOffsets ?? {}) }
+      if (rx || ry) next[key] = { dx: rx, dy: ry }
+      else delete next[key]
+      if (Object.keys(next).length) doc.value.pseudoOffsets = next
+      else delete doc.value.pseudoOffsets
+    }
+  }
+
+  const hasCustomOffsets = computed(() => {
+    if (doc.value.pseudoOffsets && Object.keys(doc.value.pseudoOffsets).length > 0) return true
+    let moved = false
+    walkStates(doc.value, ({ state }) => {
+      if (state.dx || state.dy) moved = true
+    })
+    return moved
+  })
+
+  function resetLayoutOffsets() {
+    walkStates(doc.value, ({ state }) => {
+      delete state.dx
+      delete state.dy
+    })
+    delete doc.value.pseudoOffsets
   }
 
   // --- Copier / coller / dupliquer -----------------------------------------------------------
@@ -522,10 +571,10 @@ export const useStateStore = defineStore('state', () => {
 
   return {
     doc, selection, editing, showTextPanel, showTable, highlightId, view, fitTick, sim, simOptions,
-    schema, layout, issues, selectedStates, selectedState, selectedTransitions,
+    schema, layout, issues, selectedStates, selectedState, selectedTransitions, hasCustomOffsets,
     flash, simStart, simStop, simFire,
     addState, setState, usageOf, removeStates, moveStateBy, canMoveState, addComposite, ungroup, ungroupLoss,
-    addTransition, setTransition, removeTransitions, removeSelection, setMeta,
+    addTransition, setTransition, removeTransitions, removeSelection, setMeta, toggleEdgeStyle, moveNodeOffset, resetLayoutOffsets,
     copy, paste, duplicate, selectAll, searchIndex, load, importSchema, reset, loadExample,
     undo, redo, canUndo, canRedo,
   }

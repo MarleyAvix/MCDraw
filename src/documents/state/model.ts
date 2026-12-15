@@ -39,16 +39,24 @@ export interface StateNode {
   /** Lignes affichées sous le nom : `entrée / initialiser`, `do / surveiller`… */
   actions?: string[]
   note?: string
+  /** Décalage manuel par rapport au placement automatique. */
+  dx?: number
+  dy?: number
   /** Présents (même vides) : l'état est composite. */
   states?: StateNode[]
   transitions?: Transition[]
 }
 
 export type Direction = 'TB' | 'LR'
+export type EdgeStyle = 'curved' | 'straight'
 
 export interface StateDocument extends Container {
   title?: string
   direction?: Direction
+  /** Style des flèches (`curved` par défaut, `straight` pour des flèches droites). */
+  edgeStyle?: EdgeStyle
+  /** Décalages manuels des points de départ/fin (`start:owner`, `end:owner`). */
+  pseudoOffsets?: Record<string, { dx: number; dy: number }>
 }
 
 export interface ParseError {
@@ -180,7 +188,17 @@ export function sanitizeState(raw: unknown, makeId: () => string): StateDocument
       const kind = STATE_KINDS.includes(r.kind as StateKind) ? (r.kind as StateKind) : 'state'
       const actions = (Array.isArray(r.actions) ? r.actions : []).map((a) => str(a).trim()).filter(Boolean)
       const label = optStr(r.label)
-      const state: StateNode = { name, ...(label && label !== name ? { label } : {}), kind, ...(actions.length ? { actions } : {}), ...(optStr(r.note) ? { note: optStr(r.note) } : {}) }
+      const dx = typeof r.dx === 'number' && Number.isFinite(r.dx) && r.dx !== 0 ? r.dx : undefined
+      const dy = typeof r.dy === 'number' && Number.isFinite(r.dy) && r.dy !== 0 ? r.dy : undefined
+      const state: StateNode = {
+        name,
+        ...(label && label !== name ? { label } : {}),
+        kind,
+        ...(actions.length ? { actions } : {}),
+        ...(optStr(r.note) ? { note: optStr(r.note) } : {}),
+        ...(dx !== undefined ? { dx } : {}),
+        ...(dy !== undefined ? { dy } : {}),
+      }
       if (kind === 'state' && depth < MAX_DEPTH && (Array.isArray(r.states) || Array.isArray(r.transitions))) {
         const inner = readContainer({ states: r.states, transitions: r.transitions }, depth + 1)
         state.states = inner.states
@@ -201,5 +219,20 @@ export function sanitizeState(raw: unknown, makeId: () => string): StateDocument
 
   const root = readContainer(raw, 0)
   const direction: Direction | undefined = raw.direction === 'LR' ? 'LR' : undefined
-  return { ...(optStr(raw.title) ? { title: optStr(raw.title) } : {}), ...(direction ? { direction } : {}), ...root }
+  const edgeStyle: EdgeStyle | undefined = raw.edgeStyle === 'straight' ? 'straight' : undefined
+  const pseudoOffsets: Record<string, { dx: number; dy: number }> = {}
+  if (isRecord(raw.pseudoOffsets)) {
+    for (const [k, v] of Object.entries(raw.pseudoOffsets)) {
+      if (isRecord(v) && typeof v.dx === 'number' && Number.isFinite(v.dx) && typeof v.dy === 'number' && Number.isFinite(v.dy) && (v.dx !== 0 || v.dy !== 0)) {
+        pseudoOffsets[k] = { dx: v.dx, dy: v.dy }
+      }
+    }
+  }
+  return {
+    ...(optStr(raw.title) ? { title: optStr(raw.title) } : {}),
+    ...(direction ? { direction } : {}),
+    ...(edgeStyle ? { edgeStyle } : {}),
+    ...(Object.keys(pseudoOffsets).length ? { pseudoOffsets } : {}),
+    ...root,
+  }
 }

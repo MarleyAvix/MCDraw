@@ -236,16 +236,29 @@ export function stateToText(doc: StateDocument): string {
 export function mergeState(existing: StateDocument, fresh: StateDocument): StateDocument {
   const key = (owner: string, t: Transition) => `${owner}|${t.from}|${t.to}|${t.event ?? ''}|${t.guard ?? ''}|${t.action ?? ''}`
   const pool = new Map<string, string[]>()
+  const offsets = new Map<string, { dx?: number; dy?: number }>()
   const collect = (c: Container, owner: string) => {
     for (const t of c.transitions) pool.set(key(owner, t), [...(pool.get(key(owner, t)) ?? []), t.id])
-    for (const s of c.states) if (isComposite(s)) collect(s, s.name)
+    for (const s of c.states) {
+      if (s.dx !== undefined || s.dy !== undefined) offsets.set(s.name, { dx: s.dx, dy: s.dy })
+      if (isComposite(s)) collect(s, s.name)
+    }
   }
   collect(existing, '')
   const reuse = (c: Container, owner: string) => {
     c.transitions = c.transitions.map((t) => ({ ...t, id: pool.get(key(owner, t))?.shift() ?? t.id }))
-    for (const s of c.states) if (isComposite(s)) reuse(s, s.name)
+    for (const s of c.states) {
+      const o = offsets.get(s.name)
+      if (o) {
+        if (o.dx !== undefined) s.dx = o.dx
+        if (o.dy !== undefined) s.dy = o.dy
+      }
+      if (isComposite(s)) reuse(s, s.name)
+    }
   }
   const out: StateDocument = JSON.parse(JSON.stringify(fresh))
+  if (existing.edgeStyle) out.edgeStyle = existing.edgeStyle
+  if (existing.pseudoOffsets && Object.keys(existing.pseudoOffsets).length) out.pseudoOffsets = JSON.parse(JSON.stringify(existing.pseudoOffsets))
   reuse(out, '')
   return out
 }
