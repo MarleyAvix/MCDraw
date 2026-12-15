@@ -43,7 +43,7 @@ function appearanceOf(typeId: string): Appearance {
 const VARS: Record<keyof Appearance, string> = { entity: '--entity-bg', relation: '--relation-bg', edge: '--edge', text: '--text' }
 
 /** Texte lisible (sombre ou blanc) sur un fond donné, d'après sa luminance perçue. */
-function contrastOn(hex: string) {
+export function contrastOn(hex: string) {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))
   return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.6 ? '#1f2328' : '#ffffff'
 }

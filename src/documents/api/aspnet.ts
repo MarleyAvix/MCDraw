@@ -5,7 +5,7 @@
  */
 import { camelIdent, CS_PRIMITIVE, csString, xml } from './csharp'
 import { operationIds } from './openapi'
-import { isParamSegment, parseTypeExpr, segmentsOf, tagsOf, type ApiDocument, type ApiEndpoint, type ApiParam } from './model'
+import { effectivePath, isParamSegment, parseTypeExpr, segmentsOf, tagsOf, type ApiDocument, type ApiEndpoint, type ApiParam } from './model'
 import { pascal } from '../../engine/mldToEfCore'
 
 export interface AspNetOptions {
@@ -121,10 +121,11 @@ export function apiToAspNet(api: ApiDocument, options: Partial<AspNetOptions> = 
       taken.add(id)
       return id
     }
+    const fullPath = effectivePath(e, api.groups)
     const pathNames = new Map<string, string>()
-    for (const s of segmentsOf(e.path)) if (isParamSegment(s)) pathNames.set(s.slice(1, -1), ident(s.slice(1, -1)))
+    for (const s of segmentsOf(fullPath)) if (isParamSegment(s)) pathNames.set(s.slice(1, -1), ident(s.slice(1, -1)))
 
-    const template = segmentsOf(e.path)
+    const template = segmentsOf(fullPath)
       .map((s) => {
         if (!isParamSegment(s)) return s
         const name = s.slice(1, -1)
@@ -155,7 +156,7 @@ export function apiToAspNet(api: ApiDocument, options: Partial<AspNetOptions> = 
     const chain = [`.WithName(${csString(name)})`]
     if (e.summary) chain.push(`.WithSummary(${csString(e.summary)})`)
     if (e.description) chain.push(`.WithDescription(${csString(e.description)})`)
-    const tags = tagsOf(e)
+    const tags = tagsOf(e, api.groups)
     if (tags.length) chain.push(`.WithTags(${tags.map(csString).join(', ')})`)
     if (e.auth) chain.push('.RequireAuthorization()')
     const list = e.responses.length ? e.responses : [{ status: 200 } as ApiEndpoint['responses'][number]]
@@ -166,7 +167,7 @@ export function apiToAspNet(api: ApiDocument, options: Partial<AspNetOptions> = 
     }
 
     const out: string[] = []
-    out.push(`        // ${e.method} ${e.path}${e.summary ? ` — ${e.summary}` : ''}${e.deprecated ? ' (obsolète)' : ''}`)
+    out.push(`        // ${e.method} ${fullPath}${e.summary ? ` — ${e.summary}` : ''}${e.deprecated ? ' (obsolète)' : ''}`)
     if (e.paginated) out.push('        // Liste paginée : renvoyez aussi l’en-tête X-Total-Count.')
     out.push(`        app.Map${e.method[0]}${e.method.slice(1).toLowerCase()}(${csString(`/${template}`)}, (${[...required, ...optional].join(', ')}) =>`)
     out.push('            Results.StatusCode(StatusCodes.Status501NotImplemented)) // TODO : à implémenter')

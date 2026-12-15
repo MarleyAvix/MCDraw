@@ -1,7 +1,10 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it } from 'vitest'
+import { nextTick } from 'vue'
+import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { useSchemaStore } from '../../../stores/schemaStore'
+import EditArchModal from '../EditArchModal.vue'
 import { useArchStore } from '../archStore'
 import { archToDockerCompose, archToMatrixCsv, archToMatrixMarkdown, archToMermaid, archToPlantUml } from '../exports'
 import { sanitizeArchitecture } from '../model'
@@ -225,5 +228,56 @@ VM-Web -> VM-BDD : SQL:5432 "Requêtes"
     expect(srvUpdated).toBe(1)
     expect(store.doc.nodes.find((n) => n.id === web1.id)?.services).toEqual(['Nginx 1.26', 'PHP 8.1'])
     expect(store.doc.nodes.find((n) => n.id === web2.id)?.services).toEqual(['Nginx 1.24'])
+  })
+
+  it('valide et conserve les couleurs personnalisées des machines et des zones', () => {
+    const sanitized = sanitizeArchitecture({
+      zones: [{ id: 'z1', name: 'DMZ', kind: 'dmz', color: '#1e293b', x: 0, y: 0, width: 300, height: 200 }],
+      nodes: [
+        { id: 'n1', name: 'API', icon: 'server', color: '#dbeafe' },
+        { id: 'n2', name: 'Bad', icon: 'server', color: 'not-a-hex' },
+      ],
+      links: [],
+    })
+    expect(sanitized.zones[0].color).toBe('#1e293b')
+    expect(sanitized.nodes[0].color).toBe('#dbeafe')
+    expect(sanitized.nodes[1].color).toBeUndefined()
+
+    const reparsed = parseArchText('zone DMZ (dmz) {\n  node API [server] :8080\n}', sanitized).doc
+    expect(reparsed.zones[0].color).toBe('#1e293b')
+    expect(reparsed.nodes[0].color).toBe('#dbeafe')
+  })
+
+  it('permet de choisir et réinitialiser la couleur via le color picker dans EditArchModal', async () => {
+    document.body.innerHTML = ''
+    const store = useArchStore()
+    store.reset()
+    const z = store.addZone({ name: 'DMZ', kind: 'dmz' })
+    const n = store.addNode({ name: 'Proxy', zoneId: z.id })
+
+    store.editing = `node:${n.id}`
+    const wNode = mount(EditArchModal, { attachTo: document.body })
+    const nodePicker = document.body.querySelector<HTMLInputElement>('input[type="color"]')!
+    nodePicker.value = '#1e293b'
+    nodePicker.dispatchEvent(new Event('input'))
+    await nextTick()
+    const saveBtn = [...document.body.querySelectorAll('button')].find((b) => b.textContent?.includes('Enregistrer'))!
+    saveBtn.click()
+    await nextTick()
+    expect(store.doc.nodes.find((x) => x.id === n.id)?.color).toBe('#1e293b')
+    wNode.unmount()
+
+    document.body.innerHTML = ''
+    store.editing = `zone:${z.id}`
+    const wZone = mount(EditArchModal, { attachTo: document.body })
+    const zonePicker = document.body.querySelector<HTMLInputElement>('input[type="color"]')!
+    zonePicker.value = '#0f766e'
+    zonePicker.dispatchEvent(new Event('input'))
+    await nextTick()
+    const saveZoneBtn = [...document.body.querySelectorAll('button')].find((b) => b.textContent?.includes('Enregistrer'))!
+    saveZoneBtn.click()
+    await nextTick()
+    expect(store.doc.zones.find((x) => x.id === z.id)?.color).toBe('#0f766e')
+    wZone.unmount()
   })
 })

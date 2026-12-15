@@ -288,7 +288,7 @@ export function apiToText(api: ApiDocument): string {
     blocks.push([`schema ${r.name}${r.description ? ` -- ${r.description}` : ''}`, ...r.fields.map((f) => `  ${f.name}: ${typeSuffix(f)}${f.description ? ` -- ${f.description}` : ''}`)])
   }
 
-  const nodes = buildPathTree(api.endpoints)
+  const nodes = buildPathTree(api.endpoints, api.groups)
   if (nodes.length) {
     const routes: string[] = []
     const emit = (node: PathNode, depth: number) => {
@@ -320,9 +320,42 @@ export function mergeApi(existing: ApiDocument, fresh: ApiDocument): ApiDocument
     for (const o of olds) pool.set(key(o), [...(pool.get(key(o)) ?? []), o.id])
     return news.map((n) => ({ ...n, id: pool.get(key(n))?.shift() ?? n.id }))
   }
+  const byRoute = new Map<string, ApiEndpoint[]>()
+  for (const o of existing.endpoints) {
+    const k = routeKey(o, existing.groups)
+    byRoute.set(k, [...(byRoute.get(k) ?? []), o])
+  }
+  const endpoints = fresh.endpoints.map((n) => {
+    const match = byRoute.get(routeKey(n))?.shift()
+    if (!match) return n
+    return {
+      ...n,
+      id: match.id,
+      ...(match.groupId ? { groupId: match.groupId, path: match.path } : {}),
+      ...(n.body && match.body && n.body.type === match.body.type
+        ? {
+            body: {
+              ...n.body,
+              ...(match.body.fields?.length ? { fields: match.body.fields } : {}),
+              ...(match.body.example ? { example: match.body.example } : {}),
+            },
+          }
+        : {}),
+      responses: n.responses.map((r) => {
+        const mr = match.responses.find((x) => x.status === r.status)
+        if (!mr || mr.type !== r.type) return r
+        return {
+          ...r,
+          ...(mr.fields?.length ? { fields: mr.fields } : {}),
+          ...(mr.example ? { example: mr.example } : {}),
+        }
+      }),
+    }
+  })
   return {
     info: fresh.info,
+    ...(existing.groups?.length ? { groups: existing.groups } : {}),
     resources: reuse(existing.resources, fresh.resources, (r) => r.name),
-    endpoints: reuse(existing.endpoints, fresh.endpoints, routeKey),
+    endpoints,
   }
 }
