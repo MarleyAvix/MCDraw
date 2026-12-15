@@ -57,6 +57,8 @@ export interface ArchZone {
   ip?: string
   os?: string
   notes?: string
+  /** Couleur personnalisée de la carte (#RRGGBB). */
+  color?: string
   x: number
   y: number
   width: number
@@ -74,6 +76,8 @@ export interface ArchNode {
   os?: string
   services?: string[]
   notes?: string
+  /** Couleur personnalisée de la carte (#RRGGBB). */
+  color?: string
   x?: number
   y?: number
 }
@@ -105,6 +109,7 @@ export const emptyArchitecture = (): ArchDocument => ({ zones: [], nodes: [], li
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
 const asStr = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
+const asColor = (v: unknown): string | undefined => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v.trim()) ? v.trim() : undefined)
 const asNum = (v: unknown, fallback: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : fallback)
 
 export function uid(prefix = 'a'): string {
@@ -124,6 +129,7 @@ export function sanitizeArchitecture(raw: unknown): ArchDocument {
         ip: asStr(z.ip),
         os: asStr(z.os),
         notes: asStr(z.notes),
+        color: asColor(z.color),
         x: asNum(z.x, 40 + i * 340),
         y: asNum(z.y, 40),
         width: Math.max(180, asNum(z.width, 300)),
@@ -166,6 +172,7 @@ export function sanitizeArchitecture(raw: unknown): ArchDocument {
       os: asStr(n.os),
       services: services?.length ? services : undefined,
       notes: asStr(n.notes),
+      color: asColor(n.color),
       x: typeof n.x === 'number' && Number.isFinite(n.x) ? n.x : undefined,
       y: typeof n.y === 'number' && Number.isFinite(n.y) ? n.y : undefined,
     }

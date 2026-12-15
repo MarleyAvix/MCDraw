@@ -156,6 +156,7 @@ export function parseArchText(raw: string, prev?: ArchDocument): { doc: ArchDocu
       name,
       icon: old?.icon ?? 'server',
       badge: old?.badge ?? 'none',
+      color: old?.color,
       x: old?.x,
       y: old?.y,
     }
@@ -234,6 +235,7 @@ export function parseArchText(raw: string, prev?: ArchDocument): { doc: ArchDocu
         ip,
         os,
         notes: old?.notes,
+        color: old?.color,
         x: old?.x ?? 40 + zones.length * 360,
         y: old?.y ?? 40,
         width: old?.width ?? 320,
@@ -261,6 +263,7 @@ export function parseArchText(raw: string, prev?: ArchDocument): { doc: ArchDocu
         id,
         ...parsed,
         zoneId: currentZone()?.id,
+        color: old?.color,
         x: old?.x,
         y: old?.y,
       }

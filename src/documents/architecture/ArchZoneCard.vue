@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useVueFlow } from '@vue-flow/core'
 import { useArchStore } from './archStore'
 import { ZONE_LABEL, type ArchZone, type ZoneKind } from './model'
 
+type ResizeDir = 'n' | 's' | 'e' | 'w' | 'nw' | 'ne' | 'sw' | 'se'
+
 const props = defineProps<{ data: ArchZone; selected?: boolean }>()
 const store = useArchStore()
+const { viewport } = useVueFlow('arch-diagram')
 
 const KIND_STYLE: Record<ZoneKind, string> = {
   dmz: 'border-amber-400/80 bg-amber-50/45 text-amber-800',
@@ -15,19 +19,53 @@ const KIND_STYLE: Record<ZoneKind, string> = {
   custom: 'border-slate-400/80 bg-slate-100/45 text-slate-700',
 }
 
-const zoneClass = computed(() => KIND_STYLE[props.data.kind] ?? KIND_STYLE.custom)
+const zoneClass = computed(() => (props.data.color ? '' : (KIND_STYLE[props.data.kind] ?? KIND_STYLE.custom)))
+const zoneStyle = computed(() => ({
+  width: `${props.data.width}px`,
+  height: `${props.data.height}px`,
+  ...(props.data.color
+    ? {
+        borderColor: props.data.color,
+        backgroundColor: `color-mix(in srgb, ${props.data.color} 12%, transparent)`,
+        color: props.data.color,
+      }
+    : {}),
+}))
 const isFlashing = computed(() => store.highlightId === props.data.id)
 
-function startResize(e: PointerEvent) {
+function startResize(dir: ResizeDir, e: PointerEvent) {
   e.stopPropagation()
-  const startX = e.clientX
-  const startY = e.clientY
+  e.preventDefault()
+  const zoom = viewport.value.zoom || 1
+  const startClientX = e.clientX
+  const startClientY = e.clientY
+  const startX = props.data.x
+  const startY = props.data.y
   const startW = props.data.width
   const startH = props.data.height
 
   const onMove = (ev: PointerEvent) => {
-    store.resizeZone(props.data.id, startW + (ev.clientX - startX), startH + (ev.clientY - startY))
+    const dx = (ev.clientX - startClientX) / zoom
+    const dy = (ev.clientY - startClientY) / zoom
+    let nextX = startX
+    let nextY = startY
+    let nextW = startW
+    let nextH = startH
+
+    if (dir.includes('e')) nextW = Math.max(200, startW + dx)
+    if (dir.includes('s')) nextH = Math.max(150, startH + dy)
+    if (dir.includes('w')) {
+      nextW = Math.max(200, startW - dx)
+      nextX = startX + (startW - nextW)
+    }
+    if (dir.includes('n')) {
+      nextH = Math.max(150, startH - dy)
+      nextY = startY + (startH - nextH)
+    }
+
+    store.resizeZone(props.data.id, nextW, nextH, nextX, nextY)
   }
+
   const onUp = () => {
     window.removeEventListener('pointermove', onMove)
     window.removeEventListener('pointerup', onUp)
@@ -39,13 +77,14 @@ function startResize(e: PointerEvent) {
 
 <template>
   <div
-    class="arch-zone relative rounded-2xl border-2 border-dashed transition-shadow"
+    class="arch-zone group relative rounded-2xl border-2 border-dashed transition-shadow"
     :class="[
       zoneClass,
       selected ? 'ring-2 ring-indigo-500/40' : '',
       isFlashing ? 'ring-4 ring-amber-400/60' : '',
+      data.color ? 'arch-node-colored' : '',
     ]"
-    :style="{ width: `${data.width}px`, height: `${data.height}px` }"
+    :style="zoneStyle"
     @dblclick.stop="store.editing = `zone:${data.id}`"
   >
     <div class="flex items-center justify-between gap-2 px-3.5 py-2" :title="data.notes">
@@ -55,15 +94,56 @@ function startResize(e: PointerEvent) {
           {{ [data.os, data.ip].filter(Boolean).join(' · ') }}
         </span>
       </div>
-      <span class="shrink-0 rounded border border-slate-400/30 bg-surface/80 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500">
+      <span
+        class="shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-semibold"
+        :class="data.color ? '' : 'border-slate-400/30 bg-surface/80 text-slate-500'"
+        :style="
+          data.color
+            ? {
+                borderColor: 'color-mix(in srgb, currentColor 35%, transparent)',
+                backgroundColor: 'color-mix(in srgb, currentColor 12%, transparent)',
+              }
+            : undefined
+        "
+      >
         {{ ZONE_LABEL[data.kind] }}
       </span>
     </div>
 
+    <!-- Bords redimensionnables -->
+    <div class="nodrag nopan absolute -top-1.5 left-3 right-3 h-3 cursor-ns-resize" @mousedown.stop @pointerdown.stop="startResize('n', $event)" />
+    <div class="nodrag nopan absolute -bottom-1.5 left-3 right-3 h-3 cursor-ns-resize" @mousedown.stop @pointerdown.stop="startResize('s', $event)" />
+    <div class="nodrag nopan absolute bottom-3 top-3 -left-1.5 w-3 cursor-ew-resize" @mousedown.stop @pointerdown.stop="startResize('w', $event)" />
+    <div class="nodrag nopan absolute bottom-3 top-3 -right-1.5 w-3 cursor-ew-resize" @mousedown.stop @pointerdown.stop="startResize('e', $event)" />
+
+    <!-- Coins redimensionnables -->
     <div
-      class="nodrag nopan absolute bottom-1 right-1 h-4 w-4 cursor-nwse-resize rounded-br-lg border-b-2 border-r-2 border-slate-400/70 opacity-60 hover:opacity-100"
+      class="nodrag nopan absolute -left-1.5 -top-1.5 h-3 w-3 cursor-nwse-resize rounded-xs border border-indigo-500 bg-surface opacity-0 transition-opacity group-hover:opacity-100"
+      :class="selected ? 'opacity-100' : ''"
+      title="Redimensionner"
+      @mousedown.stop
+      @pointerdown.stop="startResize('nw', $event)"
+    />
+    <div
+      class="nodrag nopan absolute -right-1.5 -top-1.5 h-3 w-3 cursor-nesw-resize rounded-xs border border-indigo-500 bg-surface opacity-0 transition-opacity group-hover:opacity-100"
+      :class="selected ? 'opacity-100' : ''"
+      title="Redimensionner"
+      @mousedown.stop
+      @pointerdown.stop="startResize('ne', $event)"
+    />
+    <div
+      class="nodrag nopan absolute -bottom-1.5 -left-1.5 h-3 w-3 cursor-nesw-resize rounded-xs border border-indigo-500 bg-surface opacity-0 transition-opacity group-hover:opacity-100"
+      :class="selected ? 'opacity-100' : ''"
+      title="Redimensionner"
+      @mousedown.stop
+      @pointerdown.stop="startResize('sw', $event)"
+    />
+    <div
+      class="nodrag nopan absolute -bottom-1.5 -right-1.5 h-3.5 w-3.5 cursor-nwse-resize rounded-xs border border-indigo-500 bg-surface opacity-70 transition-opacity group-hover:opacity-100"
+      :class="selected ? 'opacity-100' : ''"
       title="Redimensionner la zone"
-      @pointerdown.stop="startResize"
+      @mousedown.stop
+      @pointerdown.stop="startResize('se', $event)"
     />
   </div>
 </template>

@@ -202,6 +202,7 @@ export const useArchStore = defineStore('architecture', () => {
       ip: partial?.ip,
       os: partial?.os,
       notes: partial?.notes,
+      color: partial?.color,
       x: partial?.x ?? 60 + doc.value.zones.length * 360,
       y: partial?.y ?? 60,
       width: partial?.width ?? 320,
@@ -232,6 +233,7 @@ export const useArchStore = defineStore('architecture', () => {
       os: partial?.os,
       services: partial?.services,
       notes: partial?.notes,
+      color: partial?.color,
       x: partial?.x ?? 120 + (doc.value.nodes.length % 3) * 240,
       y: partial?.y ?? 120 + Math.floor(doc.value.nodes.length / 3) * 140,
     }
@@ -360,11 +362,19 @@ export const useArchStore = defineStore('architecture', () => {
     }
   }
 
-  function resizeZone(id: string, width: number, height: number) {
+  function resizeZone(id: string, width: number, height: number, x?: number, y?: number) {
     doc.value = {
       ...doc.value,
       zones: doc.value.zones.map((z) =>
-        z.id === id ? { ...z, width: Math.max(200, Math.round(width)), height: Math.max(150, Math.round(height)) } : z,
+        z.id === id
+          ? {
+              ...z,
+              x: x !== undefined ? Math.round(x) : z.x,
+              y: y !== undefined ? Math.round(y) : z.y,
+              width: Math.max(200, Math.round(width)),
+              height: Math.max(150, Math.round(height)),
+            }
+          : z,
       ),
     }
   }
