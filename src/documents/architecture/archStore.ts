@@ -120,7 +120,7 @@ function buildExample(id: string): ArchDocument {
 
 export const useArchStore = defineStore('architecture', () => {
   const doc = ref<ArchDocument>(buildExample(ARCH_EXAMPLES[0].id))
-  const view = ref<'diagram'>('diagram')
+  const view = ref<'diagram' | 'inventory'>('diagram')
   const selection = ref<string[]>([])
   const editing = ref<string | null>(null)
   const showTextPanel = ref(true)
@@ -246,6 +246,43 @@ export const useArchStore = defineStore('architecture', () => {
       ...doc.value,
       nodes: doc.value.nodes.map((n) => (n.id === id ? { ...n, ...patch } : n)),
     })
+  }
+
+  /** Remplace une chaîne (ex: changement de version) sur les champs choisis en une seule opération annulable. */
+  function bulkReplace(
+    query: string,
+    replacement: string,
+    fields: Array<'os' | 'services' | 'notes' | 'ip' | 'ports'>,
+    nodeIds?: string[],
+  ): number {
+    const q = query.trim()
+    if (!q || !fields.length) return 0
+    const allowed = nodeIds?.length ? new Set(nodeIds) : null
+    const fieldSet = new Set(fields)
+    const replaceStr = (s: string | undefined) => (s && s.includes(q) ? s.split(q).join(replacement) : s)
+    let changed = 0
+
+    const nextNodes = doc.value.nodes.map((n) => {
+      if (allowed && !allowed.has(n.id)) return n
+      let touched = false
+      const next: ArchNode = { ...n }
+      for (const f of ['os', 'notes', 'ip', 'ports'] as const) {
+        if (fieldSet.has(f) && next[f]?.includes(q)) {
+          next[f] = replaceStr(next[f])?.trim() || undefined
+          touched = true
+        }
+      }
+      if (fieldSet.has('services') && next.services?.some((s) => s.includes(q))) {
+        next.services = next.services.map((s) => replaceStr(s)?.trim() ?? '').filter(Boolean)
+        if (!next.services.length) next.services = undefined
+        touched = true
+      }
+      if (touched) changed++
+      return touched ? next : n
+    })
+
+    if (changed > 0) commit({ ...doc.value, nodes: nextNodes })
+    return changed
   }
 
   function addLink(from?: string, to?: string, partial?: Partial<ArchLink>): ArchLink | null {
@@ -510,6 +547,7 @@ export const useArchStore = defineStore('architecture', () => {
     updateZone,
     addNode,
     updateNode,
+    bulkReplace,
     addLink,
     updateLink,
     moveNode,

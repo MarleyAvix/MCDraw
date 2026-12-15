@@ -207,4 +207,23 @@ VM-Web -> VM-BDD : SQL:5432 "Requêtes"
     expect(zoneHit?.keywords).toContain('Proxmox VE 8')
     expect(zoneHit?.keywords).toContain('10.0.0.10')
   })
+
+  it('remplace une version en masse sur les champs choisis en une opération annulable', () => {
+    const store = useArchStore()
+    store.reset()
+    const web1 = store.addNode({ name: 'Web1', os: 'Debian 11', services: ['Nginx 1.24', 'PHP 8.1'] })
+    const web2 = store.addNode({ name: 'Web2', os: 'Debian 11', services: ['Nginx 1.24'] })
+    const db = store.addNode({ name: 'DB', os: 'Ubuntu 22.04', services: ['PostgreSQL 15'] })
+
+    const updated = store.bulkReplace('Debian 11', 'Debian 12', ['os'])
+    expect(updated).toBe(2)
+    expect(store.doc.nodes.find((n) => n.id === web1.id)?.os).toBe('Debian 12')
+    expect(store.doc.nodes.find((n) => n.id === web2.id)?.os).toBe('Debian 12')
+    expect(store.doc.nodes.find((n) => n.id === db.id)?.os).toBe('Ubuntu 22.04')
+
+    const srvUpdated = store.bulkReplace('1.24', '1.26', ['services'], [web1.id])
+    expect(srvUpdated).toBe(1)
+    expect(store.doc.nodes.find((n) => n.id === web1.id)?.services).toEqual(['Nginx 1.26', 'PHP 8.1'])
+    expect(store.doc.nodes.find((n) => n.id === web2.id)?.services).toEqual(['Nginx 1.24'])
+  })
 })

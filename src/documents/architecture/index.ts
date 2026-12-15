@@ -23,6 +23,7 @@ import { ARCH_EXAMPLES, useArchStore } from './archStore'
 import { archToDockerCompose, archToMatrixCsv, archToMatrixMarkdown, archToMermaid, archToPlantUml } from './exports'
 import type { ArchDocument } from './model'
 import ArchCanvas from './ArchCanvas.vue'
+import ArchInventoryView from './ArchInventoryView.vue'
 import ArchTextPanel from './ArchTextPanel.vue'
 import EditArchModal from './EditArchModal.vue'
 
@@ -105,6 +106,15 @@ export const architectureDocument: DocumentType<ArchDocument> = {
       searchPlaceholder: 'Rechercher une machine, IP ou zone… (Ctrl+F)',
       editable: true,
     },
+    {
+      id: 'inventory',
+      label: 'Inventaire',
+      title: 'Base d’édition rapide des machines, OS, versions et zones',
+      flowId: 'arch-inventory',
+      Component: ArchInventoryView,
+      searchPlaceholder: 'Rechercher une machine, IP ou zone… (Ctrl+F)',
+      editable: true,
+    },
   ],
 
   panels: [{ id: 'text', side: 'left', Component: ArchTextPanel, width: 360, visible: () => useArchStore().showTextPanel }],
@@ -158,11 +168,12 @@ export const architectureDocument: DocumentType<ArchDocument> = {
       icon: LayoutGrid,
       compact: true,
       group: 'tools',
+      views: ['diagram'],
       run: () => useArchStore().autoLayout(),
       disabled: () => !useArchStore().doc.nodes.length && !useArchStore().doc.zones.length,
     },
     { id: 'settings', label: 'Réglages', title: 'Titre du schéma', icon: SlidersHorizontal, compact: true, group: 'tools', run: () => { useArchStore().editing = 'doc' } },
-    { id: 'fit', label: 'Recadrer', title: 'Afficher tout le schéma', icon: Maximize2, compact: true, run: () => void useVueFlow('arch-diagram').fitView({ padding: 0.25, duration: 300 }) },
+    { id: 'fit', label: 'Recadrer', title: 'Afficher tout le schéma', icon: Maximize2, compact: true, views: ['diagram'], run: () => void useVueFlow('arch-diagram').fitView({ padding: 0.25, duration: 300 }) },
     {
       id: 'reset',
       label: 'Réinitialiser',
