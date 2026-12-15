@@ -50,18 +50,38 @@ export interface ApiParam {
 export interface ApiBody {
   type: string
   description?: string
+  /** Propriétés d'un objet JSON défini directement sur le corps de requête. */
+  fields?: ApiField[]
+  /** Exemple de requête (JSON ou texte). */
+  example?: string
 }
 
 export interface ApiResponse {
   status: number
   type?: string
   description?: string
+  /** Propriétés d'un objet JSON défini directement sur la réponse. */
+  fields?: ApiField[]
+  /** Exemple de réponse (JSON ou texte). */
+  example?: string
+}
+
+/** Groupe de routes (tag de documentation OpenAPI et/ou préfixe d'URL partagé). */
+export interface ApiGroup {
+  id: string
+  /** Nom du groupe affiché dans la documentation (tag OpenAPI, ex : `Authentification`). */
+  name: string
+  /** Préfixe d'URL partagé (ex : `/auth`). Absent : groupe purement documentaire. */
+  prefix?: string
+  description?: string
 }
 
 export interface ApiEndpoint {
   id: string
   method: HttpMethod
-  /** Chemin normalisé : `/users/{id}`. Les paramètres de chemin sont décrits dans `params`. */
+  /** Groupe auquel appartient la route (optionnel). */
+  groupId?: string
+  /** Chemin défini pour la route (`/login`, `/users/{id}`). Combiné avec le préfixe du groupe s'il existe. */
   path: string
   summary?: string
   /** Explication plus longue que le résumé. */
@@ -81,6 +101,7 @@ export interface ApiEndpoint {
 
 export interface ApiDocument {
   info: ApiInfo
+  groups?: ApiGroup[]
   resources: ApiResource[]
   endpoints: ApiEndpoint[]
 }
@@ -125,6 +146,7 @@ export function parseTypeExpr(src: string): TypeExpr | null {
     return values.length && values.every((v) => /^[^\s|()]+$/.test(v)) ? { kind: 'enum', values, array } : null
   }
   const lower = s.toLowerCase()
+  if (lower === 'object' && s === lower) return { kind: 'prim', name: 'object', array }
   const prim = (PRIMITIVES as readonly string[]).includes(lower) ? lower : ALIASES[lower]
   if (prim && s === lower) return { kind: 'prim', name: prim, array }
   if (/^[A-Z][A-Za-z0-9_]*$/.test(s)) return { kind: 'ref', name: s, array }
@@ -148,10 +170,51 @@ export const refsOf = (type: string | undefined): string[] => {
   return t?.kind === 'ref' ? [t.name] : []
 }
 
+const SAMPLE_PRIMS: Record<string, unknown> = {
+  string: 'exemple',
+  int: 1,
+  number: 9.99,
+  bool: true,
+  date: '2026-01-15',
+  datetime: '2026-01-15T10:30:00Z',
+  uuid: '550e8400-e29b-41d4-a716-446655440000',
+  email: 'utilisateur@exemple.fr',
+  url: 'https://exemple.fr',
+  object: {},
+  any: null,
+}
+
+function sampleValue(type: string, resources: ApiResource[], seen = new Set<string>()): unknown {
+  const t = parseTypeExpr(type)
+  if (!t) return null
+  let v: unknown
+  if (t.kind === 'enum') v = t.values[0] ?? 'valeur'
+  else if (t.kind === 'prim') v = SAMPLE_PRIMS[t.name] ?? null
+  else {
+    const res = resources.find((r) => r.name === t.name)
+    if (!res || seen.has(res.name)) v = {}
+    else {
+      const next = new Set(seen).add(res.name)
+      v = Object.fromEntries(res.fields.map((f) => [f.name, sampleValue(f.type, resources, next)]))
+    }
+  }
+  return t.array ? [v] : v
+}
+
+/** Génère un exemple JSON lisible à partir d'un type ou d'une liste de propriétés inline. */
+export function sampleJsonFor(type: string | undefined, fields: ApiField[] | undefined, resources: ApiResource[]): string {
+  if (fields?.length) {
+    const obj = Object.fromEntries(fields.filter((f) => f.name.trim()).map((f) => [f.name.trim(), sampleValue(f.type, resources)]))
+    return JSON.stringify(obj, null, 2)
+  }
+  if (!type?.trim()) return '{}'
+  return JSON.stringify(sampleValue(type, resources), null, 2)
+}
+
 /** Un paramètre (chemin, requête, en-tête) est une valeur simple : primitive ou énumération, jamais un objet ni une liste. */
 export function isParamType(type: string): boolean {
   const t = parseTypeExpr(type)
-  return !!t && t.kind !== 'ref' && !t.array
+  return !!t && t.kind !== 'ref' && !(t.kind === 'prim' && t.name === 'object') && !t.array
 }
 
 // --- Chemins ---------------------------------------------------------------------
@@ -221,13 +284,34 @@ export function pathParams(path: string, types: Record<string, string | undefine
   return out
 }
 
-/** Clé qui identifie une route, indépendamment de son identifiant technique. */
+/** Joint un préfixe de groupe (`/auth`) et un chemin de route (`/login` ou `/`) → `/auth/login` ou `/auth`. */
+export function joinPaths(prefix: string | undefined, path: string): string {
+  const p = (prefix ?? '').replace(/\/+$/, '')
+  if (!p || p === '/') return path || '/'
+  if (!path || path === '/') return p
+  return `${p}${path.startsWith('/') ? path : `/${path}`}`
+}
+
+/** Chemin final d'une route en tenant compte du préfixe de son groupe. */
+export function effectivePath(e: Pick<ApiEndpoint, 'path' | 'groupId'>, groups: ApiGroup[] = []): string {
+  if (!e.groupId) return e.path
+  const g = groups.find((x) => x.id === e.groupId)
+  return g?.prefix ? joinPaths(g.prefix, e.path) : e.path
+}
+
 /** Groupe par défaut d'une route : son premier segment fixe (`/users/{id}` → `users`). */
 export const defaultTag = (path: string) => segmentsOf(path).find((s) => !isParamSegment(s))
-/** Groupes effectifs d'une route : ceux déclarés, sinon celui déduit du chemin. */
-export const tagsOf = (e: Pick<ApiEndpoint, 'path' | 'tags'>): string[] => (e.tags?.length ? e.tags : [defaultTag(e.path)].filter((t): t is string => !!t))
+/** Groupes effectifs d'une route : tags déclarés, sinon nom du groupe, sinon segment déduit du chemin. */
+export const tagsOf = (e: Pick<ApiEndpoint, 'path' | 'tags' | 'groupId'>, groups: ApiGroup[] = []): string[] => {
+  if (e.tags?.length) return e.tags
+  const g = e.groupId ? groups.find((x) => x.id === e.groupId) : undefined
+  if (g?.name) return [g.name]
+  const def = defaultTag(effectivePath(e, groups))
+  return def ? [def] : []
+}
 
-export const routeKey = (e: Pick<ApiEndpoint, 'method' | 'path'>) => `${e.method} ${pathShape(e.path)}`
+export const routeKey = (e: Pick<ApiEndpoint, 'method' | 'path' | 'groupId'>, groups: ApiGroup[] = []) =>
+  `${e.method} ${pathShape(effectivePath(e, groups))}`
 
 // --- Validation d'une source externe -------------------------------------------
 
@@ -261,18 +345,36 @@ export function sanitizeApi(raw: unknown, makeId: () => string): ApiDocument {
     if (AUTH_SCHEMES.includes(raw.info.auth as AuthScheme)) info.auth = raw.info.auth as AuthScheme
   }
 
-  const resources: ApiResource[] = records(raw.resources).map((r) => ({
-    id: idOf(r.id),
-    name: str(r.name).trim(),
-    ...(optStr(r.description) ? { description: optStr(r.description) } : {}),
-    fields: records(r.fields)
+  const sanitizeFields = (rawFields: unknown): ApiField[] =>
+    records(rawFields)
       .filter((f) => str(f.name).trim())
       .map((f) => ({
         name: str(f.name).trim(),
         type: typeOf(f.type, 'any'),
         ...(f.optional === true ? { optional: true } : {}),
         ...(optStr(f.description) ? { description: optStr(f.description) } : {}),
-      })),
+      }))
+
+  const groups: ApiGroup[] = records(raw.groups)
+    .filter((g) => str(g.name).trim())
+    .map((g) => {
+      const rawPrefix = optStr(g.prefix)
+      const norm = rawPrefix ? normalizePath(rawPrefix) : null
+      const prefix = norm && !norm.error && norm.path !== '/' ? norm.path : undefined
+      return {
+        id: idOf(g.id),
+        name: str(g.name).trim(),
+        ...(prefix ? { prefix } : {}),
+        ...(optStr(g.description) ? { description: optStr(g.description) } : {}),
+      }
+    })
+  const groupIds = new Set(groups.map((g) => g.id))
+
+  const resources: ApiResource[] = records(raw.resources).map((r) => ({
+    id: idOf(r.id),
+    name: str(r.name).trim(),
+    ...(optStr(r.description) ? { description: optStr(r.description) } : {}),
+    fields: sanitizeFields(r.fields),
   }))
 
   const endpoints: ApiEndpoint[] = []
@@ -302,15 +404,27 @@ export function sanitizeApi(raw: unknown, makeId: () => string): ApiDocument {
       const status = Number(x.status)
       if (!Number.isInteger(status) || status < 100 || status > 599 || seen.has(status)) continue
       seen.add(status)
-      const type = x.type === undefined ? null : normalizeType(str(x.type))
-      responses.push({ status, ...(type ? { type } : {}), ...(optStr(x.description) ? { description: optStr(x.description) } : {}) })
+      const fields = sanitizeFields(x.fields)
+      const type = fields.length ? 'object' : x.type === undefined ? null : normalizeType(str(x.type))
+      const example = optStr(x.example)
+      responses.push({
+        status,
+        ...(type ? { type } : {}),
+        ...(optStr(x.description) ? { description: optStr(x.description) } : {}),
+        ...(fields.length ? { fields } : {}),
+        ...(example ? { example } : {}),
+      })
     }
 
     const tags = [...new Set((Array.isArray(r.tags) ? r.tags : []).map((t) => str(t).trim()).filter((t) => t && !/[,\n]/.test(t)))]
-    const bodyType = isRecord(r.body) ? normalizeType(str(r.body.type)) : null
+    const bodyFields = isRecord(r.body) ? sanitizeFields(r.body.fields) : []
+    const bodyType = bodyFields.length ? 'object' : isRecord(r.body) ? normalizeType(str(r.body.type)) : null
+    const bodyExample = isRecord(r.body) ? optStr(r.body.example) : undefined
+    const groupId = typeof r.groupId === 'string' && groupIds.has(r.groupId) ? r.groupId : undefined
     endpoints.push({
       id: idOf(r.id),
       method,
+      ...(groupId ? { groupId } : {}),
       path,
       ...(optStr(r.summary) ? { summary: optStr(r.summary) } : {}),
       ...(optStr(r.description) ? { description: optStr(r.description) } : {}),
@@ -319,9 +433,18 @@ export function sanitizeApi(raw: unknown, makeId: () => string): ApiDocument {
       ...(r.auth === true ? { auth: true } : {}),
       ...(r.paginated === true ? { paginated: true } : {}),
       params,
-      ...(bodyType ? { body: { type: bodyType, ...(isRecord(r.body) && optStr(r.body.description) ? { description: optStr(r.body.description) } : {}) } } : {}),
+      ...(bodyType
+        ? {
+            body: {
+              type: bodyType,
+              ...(isRecord(r.body) && optStr(r.body.description) ? { description: optStr(r.body.description) } : {}),
+              ...(bodyFields.length ? { fields: bodyFields } : {}),
+              ...(bodyExample ? { example: bodyExample } : {}),
+            },
+          }
+        : {}),
       responses,
     })
   }
-  return { info, resources, endpoints }
+  return { info, ...(groups.length ? { groups } : {}), resources, endpoints }
 }

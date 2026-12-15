@@ -3,6 +3,7 @@ import { computed, nextTick, ref } from 'vue'
 import { useVueFlow } from '@vue-flow/core'
 import { AlertCircle, AlertTriangle, CheckCircle2, ChevronDown, Info } from 'lucide-vue-next'
 import { useApiStore } from './apiStore'
+import { effectivePath } from './model'
 import type { LintIssue } from './lint'
 
 const store = useApiStore()
@@ -16,7 +17,7 @@ const tone = computed(() => (errors.value ? 'border-red-300 text-red-700 hover:b
 /** Va sur la route ou le schéma concerné : bascule de vue si besoin, sélectionne, recadre et fait clignoter. */
 async function show(issue: LintIssue) {
   const endpoint = issue.endpointId ? store.endpointById.get(issue.endpointId) : undefined
-  const id = endpoint ? endpoint.path : issue.resourceId
+  const id = endpoint ? effectivePath(endpoint, store.groups) : issue.resourceId
   if (!id) return
   store.view = endpoint ? 'routes' : 'schemas'
   store.selection = [id]

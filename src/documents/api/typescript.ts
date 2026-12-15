@@ -2,7 +2,7 @@
  * Export TypeScript : les types des ressources et un client `fetch` typé, sans dépendance, prêt à copier dans un projet.
  * Une méthode par route (nommée comme son `operationId` OpenAPI) ; les erreurs HTTP lèvent une `ApiError`.
  */
-import { isSuccess, parseTypeExpr, segmentsOf, isParamSegment, type ApiDocument, type ApiEndpoint, type ApiParam } from './model'
+import { effectivePath, isSuccess, parseTypeExpr, segmentsOf, isParamSegment, type ApiDocument, type ApiEndpoint, type ApiParam } from './model'
 import { operationIds } from './openapi'
 
 const IDENT = /^[A-Za-z_$][\w$]*$/
@@ -12,7 +12,7 @@ const key = (name: string) => (IDENT.test(name) ? name : JSON.stringify(name))
 const access = (obj: string, name: string) => (IDENT.test(name) ? `${obj}.${name}` : `${obj}[${JSON.stringify(name)}]`)
 const doc = (text: string | undefined, pad: string) => (text ? `${pad}/** ${text.replace(/\*\//g, '*\\/')} */\n` : '')
 
-const PRIMITIVE: Record<string, string> = { string: 'string', uuid: 'string', email: 'string', url: 'string', date: 'string', datetime: 'string', int: 'number', number: 'number', bool: 'boolean', any: 'unknown' }
+const PRIMITIVE: Record<string, string> = { string: 'string', uuid: 'string', email: 'string', url: 'string', date: 'string', datetime: 'string', int: 'number', number: 'number', bool: 'boolean', object: 'Record<string, unknown>', any: 'unknown' }
 
 /** Type TypeScript d'une expression de type MCDraw ; un schéma inconnu devient `unknown`. */
 export function tsType(type: string, known: Set<string>): string {
@@ -147,14 +147,15 @@ export function apiToTypeScript(api: ApiDocument): string {
     const ok = e.responses.find((r) => isSuccess(r.status) && r.type)
     const result = ok ? tsType(ok.type!, known) : 'void'
     const returns = e.paginated && ok ? `Paginated<${result}>` : result
-    const segs = segmentsOf(e.path).map((s) => (isParamSegment(s) ? `\${encodeURIComponent(String(${access('args', pathKey(s.slice(1, -1)))}))}` : s))
+    const fullPath = effectivePath(e, api.groups)
+    const segs = segmentsOf(fullPath).map((s) => (isParamSegment(s) ? `\${encodeURIComponent(String(${access('args', pathKey(s.slice(1, -1)))}))}` : s))
     const path = '`/' + segs.join('/') + '`'
     const hasQuery = e.params.some((p) => p.in === 'query') || e.paginated
     const hasHeaders = e.params.some((p) => p.in === 'header')
     const init = [hasQuery ? 'query: args.query' : '', hasHeaders ? 'headers: args.headers' : '', e.body ? 'body: args.body' : '', e.auth ? 'auth: true' : ''].filter(Boolean)
     const call = `request('${e.method}', ${path}${init.length ? `, { ${init.join(', ')} }` : ''})`
     const defaulted = shape.args && !shape.required ? ' = {}' : ''
-    const summary = [e.summary, `${e.method} ${e.path}`].filter(Boolean).join(' — ').replace(/\*\//g, '*\\/')
+    const summary = [e.summary, `${e.method} ${fullPath}`].filter(Boolean).join(' — ').replace(/\*\//g, '*\\/')
     const extra = [e.description, e.deprecated ? '@deprecated' : ''].filter(Boolean).map((t) => String(t).replace(/\*\//g, '*\\/'))
     const lines = extra.length ? ['    /**', `     * ${summary}`, ...extra.map((t) => `     * ${t}`), '     */'] : [`    /** ${summary} */`]
     lines.push(`    async ${names.get(e.id)}(${shape.args ? `args: ${shape.args}${defaulted}` : ''}): Promise<${returns}> {`)

@@ -3,12 +3,12 @@
  * Les paramètres de chemin et les secrets deviennent des variables en tête de fichier, à renseigner une fois.
  */
 import { walkTree } from '../../core/tree'
-import type { ApiDocument, ApiEndpoint } from './model'
+import { effectivePath, type ApiDocument, type ApiEndpoint } from './model'
 import { buildPathTree } from './pathTree'
 import { sampleOf, sampleText } from './sample'
 
 export function apiToHttpFile(api: ApiDocument): string {
-  const order = walkTree(buildPathTree(api.endpoints)).flatMap(({ item }) => item.endpoints)
+  const order = walkTree(buildPathTree(api.endpoints, api.groups)).flatMap(({ item }) => item.endpoints)
   const out: string[] = []
 
   const vars = new Map<string, string>([['baseUrl', api.info.server ?? 'http://localhost:3000']])
@@ -26,12 +26,13 @@ export function apiToHttpFile(api: ApiDocument): string {
 }
 
 function requestLines(e: ApiEndpoint, api: ApiDocument): string[] {
-  const lines = [`### ${e.summary ?? `${e.method} ${e.path}`}`]
+  const fullPath = effectivePath(e, api.groups)
+  const lines = [`### ${e.summary ?? `${e.method} ${fullPath}`}`]
   const note: string[] = []
   if (e.deprecated) note.push('Route obsolète')
   if (e.description) note.push(e.description)
 
-  const url = `{{baseUrl}}${e.path.replace(/\{([^}]+)\}/g, (_, n: string) => `{{${n}}}`)}`
+  const url = `{{baseUrl}}${fullPath.replace(/\{([^}]+)\}/g, (_, n: string) => `{{${n}}}`)}`
   const query = e.params.filter((p) => p.in === 'query')
   const required = query.filter((p) => !p.optional).map((p) => `${p.name}=${sampleText(p.type, api)}`)
   if (e.paginated && !query.some((p) => p.name === 'page')) required.push('page=1')

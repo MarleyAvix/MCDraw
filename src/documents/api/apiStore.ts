@@ -5,7 +5,7 @@ import { useHistory } from '../../composables/useHistory'
 import { usePersistence } from '../../composables/usePersistence'
 import { layoutHorizontalTree } from '../../core/tree'
 import { lintApi } from './lint'
-import { emptyApi, pathParams, refsOf, routeKey, sanitizeApi, segmentsOf, type ApiDocument, type ApiEndpoint, type ApiResource, type HttpMethod } from './model'
+import { effectivePath, emptyApi, pathParams, refsOf, routeKey, sanitizeApi, segmentsOf, type ApiDocument, type ApiEndpoint, type ApiGroup, type ApiResource, type HttpMethod } from './model'
 import { buildPathTree, endpointsUnder, moveEndpoint, movePath, ROOT_PATH, type PathNode } from './pathTree'
 import { parseApiText } from './text'
 
@@ -250,10 +250,12 @@ export const useApiStore = defineStore('api', () => {
 
   const schema = computed<ApiDocument>(() => doc.value)
   const endpoints = computed(() => doc.value.endpoints)
+  const groups = computed(() => doc.value.groups ?? [])
   const resources = computed(() => doc.value.resources)
-  const tree = computed(() => buildPathTree(doc.value.endpoints))
+  const tree = computed(() => buildPathTree(doc.value.endpoints, groups.value))
   const issues = computed(() => lintApi(doc.value))
   const endpointById = computed(() => new Map(doc.value.endpoints.map((e) => [e.id, e])))
+  const groupById = computed(() => new Map(groups.value.map((g) => [g.id, g])))
   const resourceById = computed(() => new Map(doc.value.resources.map((r) => [r.id, r])))
 
   /** Nombre d'autres schémas qui citent chaque schéma dans un de leurs champs. */
@@ -266,7 +268,14 @@ export const useApiStore = defineStore('api', () => {
   /** Nombre de routes qui utilisent chaque schéma (corps ou réponse). */
   const usage = computed(() => {
     const out = new Map<string, number>()
-    for (const e of doc.value.endpoints) for (const n of new Set([e.body?.type, ...e.responses.map((r) => r.type)].flatMap(refsOf))) out.set(n, (out.get(n) ?? 0) + 1)
+    for (const e of doc.value.endpoints) {
+      const types = [
+        e.body?.type,
+        ...(e.body?.fields ?? []).map((f) => f.type),
+        ...e.responses.flatMap((r) => [r.type, ...(r.fields ?? []).map((f) => f.type)]),
+      ]
+      for (const n of new Set(types.flatMap(refsOf))) out.set(n, (out.get(n) ?? 0) + 1)
+    }
     return out
   })
 
@@ -319,11 +328,12 @@ export const useApiStore = defineStore('api', () => {
   const newEndpoint = (method: HttpMethod, path: string): ApiEndpoint => ({ id: uid(), method, path, params: pathParams(path), responses: [{ status: 200 }] })
 
   /** Insère une route à la suite de celles de son chemin (ou de son sous-arbre), pour garder l'arbre groupé. */
-  function insertEndpoint(e: ApiEndpoint, at = e.path) {
+  function insertEndpoint(e: ApiEndpoint, at = effectivePath(e, groups.value)) {
     const list = doc.value.endpoints
     let last = -1
     list.forEach((x, i) => {
-      if (x.path === at || x.path.startsWith(`${at === ROOT_PATH ? '' : at}/`)) last = i
+      const p = effectivePath(x, groups.value)
+      if (p === at || p.startsWith(`${at === ROOT_PATH ? '' : at}/`)) last = i
     })
     list.splice(last + 1 || list.length, 0, e)
   }
@@ -357,31 +367,62 @@ export const useApiStore = defineStore('api', () => {
   function removeEndpoint(id: string) {
     doc.value.endpoints = doc.value.endpoints.filter((e) => e.id !== id)
     if (editingEndpointId.value === id) editingEndpointId.value = null
-    selection.value = selection.value.filter((p) => p === ROOT_PATH || doc.value.endpoints.some((e) => e.path === p || e.path.startsWith(`${p}/`)))
+    selection.value = selection.value.filter((p) => p === ROOT_PATH || doc.value.endpoints.some((e) => {
+      const ep = effectivePath(e, groups.value)
+      return ep === p || ep.startsWith(`${p}/`)
+    }))
   }
 
   /** Décale un chemin (et son sous-arbre) d'un rang parmi ses voisins (vers le haut : -1, vers le bas : +1). */
   function movePathBy(path: string, dir: -1 | 1): boolean {
-    const next = movePath(doc.value.endpoints, path, dir)
+    const next = movePath(doc.value.endpoints, path, dir, groups.value)
     if (next) doc.value.endpoints = next
     return !!next
   }
-  const canMovePath = (path: string | undefined, dir: -1 | 1) => !!path && !!movePath(doc.value.endpoints, path, dir)
+  const canMovePath = (path: string | undefined, dir: -1 | 1) => !!path && !!movePath(doc.value.endpoints, path, dir, groups.value)
 
   /** Décale une route d'un rang parmi celles de son chemin. */
   function moveEndpointBy(id: string, dir: -1 | 1): boolean {
-    const next = moveEndpoint(doc.value.endpoints, id, dir)
+    const next = moveEndpoint(doc.value.endpoints, id, dir, groups.value)
     if (next) doc.value.endpoints = next
     return !!next
   }
-  const canMoveEndpoint = (id: string | undefined, dir: -1 | 1) => !!id && !!moveEndpoint(doc.value.endpoints, id, dir)
+  const canMoveEndpoint = (id: string | undefined, dir: -1 | 1) => !!id && !!moveEndpoint(doc.value.endpoints, id, dir, groups.value)
 
   /** Supprime les chemins et tout ce qui est en dessous (la racine : seulement ses propres routes). */
   function removePaths(paths: string[]) {
-    const gone = new Set(paths.flatMap((p) => (p === ROOT_PATH ? doc.value.endpoints.filter((e) => e.path === ROOT_PATH) : endpointsUnder(doc.value.endpoints, p)).map((e) => e.id)))
+    const gone = new Set(paths.flatMap((p) => (p === ROOT_PATH ? doc.value.endpoints.filter((e) => effectivePath(e, groups.value) === ROOT_PATH) : endpointsUnder(doc.value.endpoints, p, groups.value)).map((e) => e.id)))
     doc.value.endpoints = doc.value.endpoints.filter((e) => !gone.has(e.id))
     if (editingEndpointId.value && gone.has(editingEndpointId.value)) editingEndpointId.value = null
     selection.value = selection.value.filter((p) => !paths.includes(p))
+  }
+
+  function addGroup(partial?: Partial<ApiGroup>): ApiGroup {
+    const g: ApiGroup = {
+      id: uid(),
+      name: partial?.name?.trim() || `Groupe ${groups.value.length + 1}`,
+      ...(partial?.prefix?.trim() ? { prefix: partial.prefix.trim() } : {}),
+      ...(partial?.description?.trim() ? { description: partial.description.trim() } : {}),
+    }
+    doc.value.groups = [...groups.value, g]
+    return g
+  }
+
+  function setGroup(next: ApiGroup) {
+    const list = [...groups.value]
+    const i = list.findIndex((g) => g.id === next.id)
+    if (i >= 0) list[i] = next
+    else list.push(next)
+    doc.value.groups = list
+  }
+
+  function removeGroup(id: string) {
+    doc.value.groups = groups.value.filter((g) => g.id !== id)
+    for (const e of doc.value.endpoints) {
+      if (e.groupId === id) {
+        delete e.groupId
+      }
+    }
   }
 
   function addResource(): ApiResource {
@@ -408,8 +449,14 @@ export const useApiStore = defineStore('api', () => {
     const swap = (t: string | undefined) => (t && refsOf(t)[0] === from ? t.replace(from, to) : t)
     for (const r of doc.value.resources) for (const f of r.fields) f.type = swap(f.type)!
     for (const e of doc.value.endpoints) {
-      if (e.body) e.body.type = swap(e.body.type)!
-      for (const r of e.responses) if (r.type) r.type = swap(r.type)
+      if (e.body) {
+        e.body.type = swap(e.body.type)!
+        for (const f of e.body.fields ?? []) f.type = swap(f.type)!
+      }
+      for (const r of e.responses) {
+        if (r.type) r.type = swap(r.type)
+        for (const f of r.fields ?? []) f.type = swap(f.type)!
+      }
     }
   }
 
@@ -442,7 +489,7 @@ export const useApiStore = defineStore('api', () => {
   /** Recopie un groupe de routes sous `parent` ; ajoute « -copie » au besoin pour ne pas créer de doublon. */
   function pasteGroup(group: RouteGroup, parent: string, forceSuffix = false): string {
     const seg = segmentsOf(group.root).at(-1) ?? 'copie'
-    const keys = new Set(doc.value.endpoints.map(routeKey))
+    const keys = new Set(doc.value.endpoints.map((e) => routeKey(e, groups.value)))
     const base = parent === ROOT_PATH ? '' : parent
     let root = `${base}/${seg}${forceSuffix ? '-copie' : ''}`
     const collides = (r: string) => group.endpoints.some((e) => keys.has(routeKey({ method: e.method, path: r + e.path.slice(group.root.length) })))
@@ -488,7 +535,7 @@ export const useApiStore = defineStore('api', () => {
   // --- Chargement ----------------------------------------------------------------
   function load(s: ApiDocument) {
     doc.value = s
-    const alive = new Set([...s.resources.map((r) => r.id), ...buildPathTree(s.endpoints).map((n) => n.id)])
+    const alive = new Set([...s.resources.map((r) => r.id), ...buildPathTree(s.endpoints, s.groups).map((n) => n.id)])
     selection.value = selection.value.filter((id) => alive.has(id))
     if (editingEndpointId.value && !s.endpoints.some((e) => e.id === editingEndpointId.value)) editingEndpointId.value = null
     if (editingResourceId.value && !s.resources.some((r) => r.id === editingResourceId.value)) editingResourceId.value = null
@@ -514,9 +561,9 @@ export const useApiStore = defineStore('api', () => {
 
   return {
     doc, selection, editingEndpointId, editingResourceId, showInfoModal, showTextPanel, highlightId, view,
-    schema, endpoints, resources, tree, issues, endpointById, resourceById, usage,
+    schema, endpoints, groups, resources, tree, issues, endpointById, groupById, resourceById, usage,
     routeNodes, routeEdges, resourceNodes, resourceEdges,
-    flash, addEndpoint, addSubPath, setEndpoint, removeEndpoint, movePathBy, canMovePath, moveEndpointBy, canMoveEndpoint, removePaths, addResource, setResource, removeResources, setInfo,
+    flash, addEndpoint, addSubPath, setEndpoint, removeEndpoint, movePathBy, canMovePath, moveEndpointBy, canMoveEndpoint, removePaths, addGroup, setGroup, removeGroup, addResource, setResource, removeResources, setInfo,
     copy, paste, duplicate, selectAll, load, importSchema, reset, loadExample,
     undo, redo, canUndo, canRedo,
   }
