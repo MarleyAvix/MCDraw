@@ -3,7 +3,7 @@ import { computed, nextTick, watch } from 'vue'
 import { VueFlow, useVueFlow } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { ControlButton, Controls } from '@vue-flow/controls'
-import { Hand, MousePointer2 } from 'lucide-vue-next'
+import { Hand, MousePointer2, RotateCcw, Slash } from 'lucide-vue-next'
 import { useTheme } from '../../composables/useTheme'
 import { useCanvasTools } from '../../composables/useCanvasTools'
 import { useStateStore } from './stateStore'
@@ -73,6 +73,16 @@ onPaneClick(() => {
       <Controls position="bottom-left">
         <ControlButton title="Sélection (cliquer sur un élément)" :class="{ 'tool-active': tool === 'select' }" @click="tool = 'select'"><MousePointer2 :size="14" /></ControlButton>
         <ControlButton title="Main (glisser = déplacer la vue)" :class="{ 'tool-active': tool === 'pan' }" @click="tool = 'pan'"><Hand :size="14" /></ControlButton>
+        <ControlButton
+          :title="store.doc.edgeStyle === 'straight' ? 'Flèches à angles droits activées (cliquer pour passer en courbes)' : 'Flèches courbes (cliquer pour activer les angles droits)'"
+          :class="{ 'tool-active': store.doc.edgeStyle === 'straight' }"
+          @click="store.toggleEdgeStyle()"
+        >
+          <Slash :size="14" />
+        </ControlButton>
+        <ControlButton v-if="store.hasCustomOffsets" title="Réinitialiser le placement automatique des nœuds" @click="store.resetLayoutOffsets()">
+          <RotateCcw :size="14" />
+        </ControlButton>
       </Controls>
     </VueFlow>
   </div>

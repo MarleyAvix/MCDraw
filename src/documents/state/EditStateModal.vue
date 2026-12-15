@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { ArrowDown, ArrowUp, Trash2, Unlink } from 'lucide-vue-next'
 import BaseModal from '../../components/modals/BaseModal.vue'
 import { useStateStore } from './stateStore'
-import { KIND_LABEL, PSEUDO, STATE_KINDS, findState, findTransition, isComposite, isValidName, walkStates, type Direction, type StateKind } from './model'
+import { KIND_LABEL, PSEUDO, STATE_KINDS, findState, findTransition, isComposite, isValidName, walkStates, type Direction, type EdgeStyle, type StateKind } from './model'
 
 // Une seule fenêtre pour tout ce qui s'édite : les réglages (`doc`), un état (`s:Nom`) ou une transition.
 // Les champs sont une copie de travail : rien ne change avant « Enregistrer ».
@@ -17,12 +17,14 @@ const found = mode === 'transition' ? findTransition(store.doc, key)! : undefine
 // Réglages généraux
 const title = ref(store.doc.title ?? '')
 const direction = ref<Direction>(store.doc.direction ?? 'TB')
+const edgeStyle = ref<EdgeStyle>(store.doc.edgeStyle ?? 'curved')
 
 // État
 const name = ref(loc?.state.name ?? '')
 const label = ref(loc?.state.label ?? '')
 const kind = ref<StateKind>(loc?.state.kind ?? 'state')
 const composite = ref(!!loc && isComposite(loc.state))
+const isInitial = ref(!!loc && loc.container.transitions.some((t) => t.from === PSEUDO && t.to === loc.state.name))
 const actions = ref((loc?.state.actions ?? []).join('\n'))
 const note = ref(loc?.state.note ?? '')
 const inside = computed(() => (loc && isComposite(loc.state) ? loc.state.states.length : 0))
@@ -54,7 +56,7 @@ const problems = computed(() => {
 const close = () => (store.editing = null)
 function save() {
   if (problems.value.length) return
-  if (mode === 'doc') store.setMeta({ title: title.value, direction: direction.value })
+  if (mode === 'doc') store.setMeta({ title: title.value, direction: direction.value, edgeStyle: edgeStyle.value })
   else if (mode === 'state') {
     if (loc && isComposite(loc.state) && inside.value && !(composite.value && kind.value === 'state') && !confirm(`Cet état contient ${inside.value} état(s) : ils seront supprimés. Continuer ? (Ctrl+Z pour annuler)`)) return
     store.setState(oldName, {
@@ -64,6 +66,7 @@ function save() {
       actions: actions.value.split('\n').map((a) => a.trim()).filter(Boolean),
       note: note.value.trim(),
       composite: composite.value,
+      isInitial: isInitial.value,
     })
   } else if (found) {
     const clean = (v: string) => v.trim() || undefined
@@ -107,6 +110,13 @@ const iconBtn = 'rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-
           <option value="LR">De gauche à droite</option>
         </select>
       </label>
+      <label class="mt-4 block text-sm font-medium">
+        Style des flèches
+        <select v-model="edgeStyle" :class="field" aria-label="Style des flèches">
+          <option value="curved">Courbes</option>
+          <option value="straight">Angles droits</option>
+        </select>
+      </label>
     </template>
 
     <!-- État -->
@@ -125,6 +135,13 @@ const iconBtn = 'rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-
       <label class="mt-4 block text-sm font-medium">
         Type
         <select v-model="kind" :class="field" aria-label="Type de l’état"><option v-for="k in STATE_KINDS" :key="k" :value="k">{{ KIND_LABEL[k] }}</option></select>
+      </label>
+      <label class="mt-3 flex items-start gap-2 text-sm">
+        <input v-model="isInitial" type="checkbox" class="mt-1" />
+        <span>
+          <span class="font-medium">État de départ (initial ●)</span>
+          <span class="block text-xs text-slate-400">Relie le point de départ « Début ● » à cet état (utilisé pour démarrer la simulation).</span>
+        </span>
       </label>
       <template v-if="kind === 'state'">
         <label class="mt-4 inline-flex items-center gap-2 text-sm" title="Un état composite contient d'autres états, avec leur propre début et leur propre fin">

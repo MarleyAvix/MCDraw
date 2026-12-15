@@ -68,7 +68,7 @@ const target = (to: string) => (to === '[*]' ? 'fin' : (findState(store.doc, to)
         <button class="inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-xs hover:bg-slate-100" title="Quitter la simulation" @click="store.simStop()"><Square :size="12" /> Arrêter</button>
       </div>
       <p v-if="!sim.ended && sim.current" class="mt-2 text-sm">État courant : <b data-testid="sim-current">{{ currentLabel }}</b></p>
-      <p v-else-if="!sim.ended" class="mt-2 text-sm text-amber-700">Aucun état initial : ajoutez « [*] --> État ».</p>
+      <p v-else-if="!sim.ended" class="mt-2 text-sm text-amber-700">Aucun état de départ : cochez « État de départ (initial ●) » sur un état ou ajoutez « [*] --> État ».</p>
 
       <div v-if="store.simOptions.length" class="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Transitions possibles">
         <button

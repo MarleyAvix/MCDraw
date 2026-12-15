@@ -248,6 +248,70 @@ function smooth(pts: Pt[]): string {
   return d
 }
 
+/** Ligne droite (ou brisée) passant par tous les points. */
+function straight(pts: Pt[]): string {
+  if (pts.length < 2) return ''
+  return `M${pts[0].x},${pts[0].y}` + pts.slice(1).map((p) => ` L${p.x},${p.y}`).join('')
+}
+
+/** Chemin orthogonal (angles droits à 90°) entre deux boîtes, avec séparation des arêtes parallèles. */
+function orthogonalPoints(
+  fromBox: { x: number; y: number; w: number; h: number },
+  toBox: { x: number; y: number; w: number; h: number },
+  offset: number,
+): { points: Pt[]; lx: number; ly: number } {
+  const c1 = { x: fromBox.x + fromBox.w / 2, y: fromBox.y + fromBox.h / 2 }
+  const c2 = { x: toBox.x + toBox.w / 2, y: toBox.y + toBox.h / 2 }
+  const dx = c2.x - c1.x
+  const dy = c2.y - c1.y
+  const clamp = (v: number, half: number) => Math.max(-(half - 8), Math.min(half - 8, v))
+
+  if (Math.abs(dy) >= Math.abs(dx)) {
+    const down = dy >= 0
+    const y1 = down ? fromBox.y + fromBox.h : fromBox.y
+    const y2 = down ? toBox.y : toBox.y + toBox.h
+    const x1 = c1.x + clamp(offset, fromBox.w / 2)
+    const x2 = c2.x + clamp(offset, toBox.w / 2)
+    if (Math.abs(x1 - x2) < 1) {
+      return { points: [{ x: x1, y: y1 }, { x: x2, y: y2 }], lx: x1, ly: (y1 + y2) / 2 }
+    }
+    const midY = (y1 + y2) / 2 + offset * 0.6
+    return {
+      points: [{ x: x1, y: y1 }, { x: x1, y: midY }, { x: x2, y: midY }, { x: x2, y: y2 }],
+      lx: (x1 + x2) / 2,
+      ly: midY,
+    }
+  }
+
+  const right = dx >= 0
+  const x1 = right ? fromBox.x + fromBox.w : fromBox.x
+  const x2 = right ? toBox.x : toBox.x + toBox.w
+  const y1 = c1.y + clamp(offset, fromBox.h / 2)
+  const y2 = c2.y + clamp(offset, toBox.h / 2)
+  if (Math.abs(y1 - y2) < 1) {
+    return { points: [{ x: x1, y: y1 }, { x: x2, y: y2 }], lx: (x1 + x2) / 2, ly: y1 }
+  }
+  const midX = (x1 + x2) / 2 + offset * 0.6
+  return {
+    points: [{ x: x1, y: y1 }, { x: midX, y: y1 }, { x: midX, y: y2 }, { x: x2, y: y2 }],
+    lx: midX,
+    ly: (y1 + y2) / 2,
+  }
+}
+
+/** Point d'intersection entre le rayon partant du centre de `box` vers `toward` et le bord de `box`. */
+function boxBorderPoint(box: { x: number; y: number; w: number; h: number }, toward: Pt): Pt {
+  const cx = box.x + box.w / 2
+  const cy = box.y + box.h / 2
+  const dx = toward.x - cx
+  const dy = toward.y - cy
+  if (!dx && !dy) return { x: cx, y: cy }
+  const sx = dx ? (box.w / 2) / Math.abs(dx) : Infinity
+  const sy = dy ? (box.h / 2) / Math.abs(dy) : Infinity
+  const t = Math.min(sx, sy)
+  return { x: cx + dx * t, y: cy + dy * t }
+}
+
 /** Pointe de flèche posée au bout du dernier segment. */
 function arrowHead(pts: Pt[]): string {
   const b = pts[pts.length - 1]
@@ -266,42 +330,115 @@ function arrowHead(pts: Pt[]): string {
 
 export function layoutState(doc: StateDocument): Layout {
   const dir: Direction = doc.direction ?? 'TB'
+  const isStraight = doc.edgeStyle === 'straight'
   const root = layoutContainer(doc, dir)
   const top = doc.title ? TITLE_H : 0
   const out: Layout = { states: [], pseudos: [], edges: [], ...(doc.title ? { title: doc.title } : {}), titleY: MARGIN + 6, width: 0, height: 0 }
 
   const place = (inner: Inner, ox: number, oy: number, depth: number, owner: string) => {
+    const boxByKey = new Map<string, { x: number; y: number; w: number; h: number; moved: boolean }>()
+
     for (const n of inner.nodes) {
-      const x = ox + n.x
-      const y = oy + n.y
       const s = n.state
+      const dx = s.dx ?? 0
+      const dy = s.dy ?? 0
+      const x = ox + n.x + dx
+      const y = oy + n.y + dy
       out.states.push({
         id: `s:${s.name}`, name: s.name, kind: s.kind, composite: isComposite(s), depth, x, y, w: n.local.w, h: n.local.h,
         title: n.local.title, headerH: n.local.headerH, actions: n.local.actions, note: n.local.note,
       })
+      boxByKey.set(s.name, { x, y, w: n.local.w, h: n.local.h, moved: dx !== 0 || dy !== 0 })
       if (n.local.inner) place(n.local.inner, x + PAD + (n.local.w - 2 * PAD - n.local.inner.w) / 2, y + n.local.innerTop + PAD, depth + 1, s.name)
     }
-    inner.pseudos.forEach((p) => out.pseudos.push({ id: `${p.type}:${owner}`, type: p.type, owner, x: ox + p.x, y: oy + p.y, w: p.w, h: p.h }))
+
+    inner.pseudos.forEach((p) => {
+      const pid = `${p.type}:${owner}`
+      const po = doc.pseudoOffsets?.[pid]
+      const dx = po?.dx ?? 0
+      const dy = po?.dy ?? 0
+      const x = ox + p.x + dx
+      const y = oy + p.y + dy
+      out.pseudos.push({ id: pid, type: p.type, owner, x, y, w: p.w, h: p.h })
+      boxByKey.set(p.type === 'start' ? START : END, { x, y, w: p.w, h: p.h, moved: dx !== 0 || dy !== 0 })
+    })
+
+    // Grouper les arêtes non-boucles entre mêmes paires pour décaler les arêtes parallèles
+    const pairGroups = new Map<string, string[]>()
     for (const e of inner.edges) {
+      if (e.self) continue
+      const k = [e.t.from === PSEUDO ? START : e.t.from, e.t.to === PSEUDO ? END : e.t.to].sort().join('::')
+      pairGroups.set(k, [...(pairGroups.get(k) ?? []), e.t.id])
+    }
+
+    for (const e of inner.edges) {
+      const fromKey = e.t.from === PSEUDO ? START : e.t.from
+      const toKey = e.t.to === PSEUDO ? END : e.t.to
+      const fromBox = boxByKey.get(fromKey)
+      const toBox = boxByKey.get(toKey)
       let points = e.points.map((p) => ({ x: ox + p.x, y: oy + p.y }))
       let lx = ox + e.lx
       let ly = oy + e.ly
-      if (e.self) {
+      if (e.self && fromBox) {
         // Boucle à droite de l'état : ni dagre ni les étiquettes ne la gênent, la place est déjà réservée.
-        const n = inner.nodes.find((q) => q.state.name === e.t.from)!
-        const cx = ox + n.x + n.local.w
-        const cy = oy + n.y + n.local.h / 2
-        points = [{ x: cx, y: cy - 9 }, { x: cx + 26, y: cy - 16 }, { x: cx + 26, y: cy + 16 }, { x: cx, y: cy + 9 }]
+        const cx = fromBox.x + fromBox.w
+        const cy = fromBox.y + fromBox.h / 2
+        points = isStraight
+          ? [{ x: cx, y: cy - 10 }, { x: cx + 28, y: cy - 10 }, { x: cx + 28, y: cy + 10 }, { x: cx, y: cy + 10 }]
+          : [{ x: cx, y: cy - 9 }, { x: cx + 26, y: cy - 16 }, { x: cx + 26, y: cy + 16 }, { x: cx, y: cy + 9 }]
         lx = cx + 32 + e.lw / 2
         ly = cy
+      } else if (fromBox && toBox && (isStraight || fromBox.moved || toBox.moved)) {
+        const pair = pairGroups.get([fromKey, toKey].sort().join('::')) ?? [e.t.id]
+        const idx = pair.indexOf(e.t.id)
+        const count = pair.length
+        const sign = fromKey <= toKey ? 1 : -1
+        const offset = count > 1 ? (idx - (count - 1) / 2) * 26 * sign : 0
+        if (isStraight) {
+          const ortho = orthogonalPoints(fromBox, toBox, offset)
+          points = ortho.points
+          lx = ortho.lx
+          ly = ortho.ly
+        } else {
+          const c1 = { x: fromBox.x + fromBox.w / 2, y: fromBox.y + fromBox.h / 2 }
+          const c2 = { x: toBox.x + toBox.w / 2, y: toBox.y + toBox.h / 2 }
+          const dx = c2.x - c1.x
+          const dy = c2.y - c1.y
+          const len = Math.hypot(dx, dy) || 1
+          const mid = { x: (c1.x + c2.x) / 2 - (dy / len) * offset, y: (c1.y + c2.y) / 2 + (dx / len) * offset }
+          const p1 = boxBorderPoint(fromBox, count > 1 ? mid : c2)
+          const p2 = boxBorderPoint(toBox, count > 1 ? mid : c1)
+          points = count > 1 ? [p1, mid, p2] : [p1, p2]
+          lx = mid.x
+          ly = mid.y
+        }
       }
       if (points.length < 2) continue
+      const d = isStraight ? straight(points) : smooth(points)
       out.edges.push({
-        id: e.t.id, from: e.t.from, to: e.t.to, d: smooth(points), head: arrowHead(points), lines: e.lines, lx, ly, lw: e.lw, lh: e.lh, self: e.self,
+        id: e.t.id, from: e.t.from, to: e.t.to, d, head: arrowHead(points), lines: e.lines, lx, ly, lw: e.lw, lh: e.lh, self: e.self,
       })
     }
   }
   place(root, MARGIN, MARGIN + top, 0, '')
+
+  // Recadrer si un nœud déplacé à la main déborde à gauche ou en haut
+  let minX = MARGIN
+  let minY = MARGIN + top
+  for (const s of out.states) ((minX = Math.min(minX, s.x)), (minY = Math.min(minY, s.y)))
+  for (const p of out.pseudos) ((minX = Math.min(minX, p.x)), (minY = Math.min(minY, p.y)))
+  const fixX = MARGIN - minX
+  const fixY = MARGIN + top - minY
+  if (fixX > 0 || fixY > 0) {
+    for (const s of out.states) ((s.x += fixX), (s.y += fixY))
+    for (const p of out.pseudos) ((p.x += fixX), (p.y += fixY))
+    for (const e of out.edges) {
+      e.d = shiftPathXY(e.d, fixX, fixY)
+      e.head = shiftPairs(e.head, fixX, fixY)
+      e.lx += fixX
+      e.ly += fixY
+    }
+  }
 
   // Cadre final : tout ce qui dépasse (étiquettes de boucles, titre) est inclus.
   let maxX = 0
@@ -319,8 +456,8 @@ export function layoutState(doc: StateDocument): Layout {
       for (const s of out.states) s.x += shift
       for (const p of out.pseudos) p.x += shift
       for (const e of out.edges) {
-        e.d = shiftPath(e.d, shift)
-        e.head = e.head.replace(/(-?[\d.]+),(-?[\d.]+)/g, (_, x: string, y: string) => `${Number(x) + shift},${y}`)
+        e.d = shiftPathXY(e.d, shift, 0)
+        e.head = shiftPairs(e.head, shift, 0)
         e.lx += shift
       }
     }
@@ -328,8 +465,9 @@ export function layoutState(doc: StateDocument): Layout {
   return out
 }
 
-/** Décale horizontalement tous les points d'un tracé `M x,y C x,y x,y x,y …`. */
-const shiftPath = (d: string, dx: number) => d.replace(/(-?[\d.]+),(-?[\d.]+)/g, (_, x: string, y: string) => `${Number(x) + dx},${y}`)
+const shiftPairs = (pts: string, dx: number, dy: number) =>
+  pts.replace(/(-?[\d.]+),(-?[\d.]+)/g, (_, x: string, y: string) => `${Number(x) + dx},${Number(y) + dy}`)
+const shiftPathXY = (d: string, dx: number, dy: number) => shiftPairs(d, dx, dy)
 
 /** Centre d'un élément (`s:Nom` ou identifiant de transition) pour y recentrer la vue. */
 export function locate(layout: Layout, id: string): Pt | null {
